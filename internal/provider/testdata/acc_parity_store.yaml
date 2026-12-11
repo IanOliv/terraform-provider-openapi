@@ -1,0 +1,134 @@
+openapi: "3.0.3"
+info:
+  title: Store API (service A of the combined Dikhan parity test)
+  version: "1"
+# Every operation needs the API key header.
+security:
+  - auth: []
+components:
+  securitySchemes:
+    auth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+  schemas:
+    BucketWrite:
+      type: object
+      required: [slug, displayName]
+      properties:
+        slug:
+          type: string
+        displayName:
+          type: string
+    Bucket:
+      type: object
+      # Identity: the client-chosen slug, not the server-assigned id.
+      x-primary-key: slug
+      required: [slug, displayName]
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        slug:
+          type: string
+        displayName:
+          type: string
+          x-tf-field-name: label
+paths:
+  # The path-derived name would be bucket; x-tf-name makes it storage_bucket.
+  /api/v1/buckets/:
+    x-tf-name: storage_bucket
+    parameters:
+      - name: X-Tenant
+        in: header
+        required: true
+        schema:
+          type: string
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Bucket"
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BucketWrite"
+      responses:
+        "201":
+          description: Created
+  /api/v1/buckets/{slug}/:
+    parameters:
+      - name: X-Tenant
+        in: header
+        required: true
+        schema:
+          type: string
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Bucket"
+    patch:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BucketWrite"
+      responses:
+        "200":
+          description: OK
+    delete:
+      responses:
+        "204":
+          description: Deleted
+  # Excluded: no resource, no data source, no catalog entry.
+  /api/v1/audits/:
+    x-tf-exclude: true
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Bucket"
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BucketWrite"
+      responses:
+        "201":
+          description: Created
+  /api/v1/audits/{id}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                    readOnly: true
+                  note:
+                    type: string
+    delete:
+      responses:
+        "204":
+          description: Deleted

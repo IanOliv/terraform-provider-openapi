@@ -1,0 +1,141 @@
+openapi: "3.0.3"
+info:
+  title: CI API (service B of the combined Dikhan parity test)
+  version: "1"
+# Every operation needs HTTP basic. The scheme has the same name as the API key scheme of the
+# store service: scheme names resolve against the bound service only.
+security:
+  - auth: []
+components:
+  securitySchemes:
+    auth:
+      type: http
+      scheme: basic
+  schemas:
+    ProjectWrite:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        bucketId:
+          type: integer
+    Project:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+        bucketId:
+          type: integer
+    VariableWrite:
+      type: object
+      required: [key, value, scope]
+      properties:
+        key:
+          type: string
+        value:
+          type: string
+        scope:
+          type: string
+    Variable:
+      type: object
+      # Composite import ID: the parent path parameter, then the identity property.
+      x-primary-key: "{project}:{key}"
+      required: [key, value, scope]
+      properties:
+        key:
+          type: string
+        value:
+          type: string
+        scope:
+          type: string
+          x-immutable: true
+          x-tf-on-change: error
+paths:
+  /api/v1/projects/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Project"
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectWrite"
+      responses:
+        "201":
+          description: Created
+  /api/v1/projects/{id}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+    patch:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectWrite"
+      responses:
+        "200":
+          description: OK
+    delete:
+      responses:
+        "204":
+          description: Deleted
+  /api/v1/projects/{project}/variables/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Variable"
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VariableWrite"
+      responses:
+        "201":
+          description: Created
+  /api/v1/projects/{project}/variables/{key}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Variable"
+    patch:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VariableWrite"
+      responses:
+        "200":
+          description: OK
+    delete:
+      responses:
+        "204":
+          description: Deleted
