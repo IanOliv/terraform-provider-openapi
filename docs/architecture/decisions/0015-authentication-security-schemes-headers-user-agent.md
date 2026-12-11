@@ -59,6 +59,14 @@ Per key and with lower priority than the provider block, values come from
 is looked up per scheme and per declared header of the bound service. When two names map to the
 same variable, that variable is ignored for both.
 
+In manifest mode a service whose upper-cased name equals or starts with `<OTHER>_CREDENTIAL` or
+`<OTHER>_HEADER` of another service is a startup error naming both services: service
+`foo_credential` would read `OPENAPI_FOO_CREDENTIAL_TOKEN` as its token, which is also the
+credential of scheme `token` of service `foo`. The fixed variables `_URL`, `_TOKEN` and
+`_INSECURE` cannot overlap by themselves, because a longer service name always adds a segment
+before them; the free-form `_CREDENTIAL_<NAME>` and `_HEADER_<NAME>` families are the only
+overlap.
+
 ### Compatibility switch
 
 With no credential configured (attribute empty and no variable set), the behaviour is exactly the
@@ -74,8 +82,9 @@ For every request the effective requirement of its operation is evaluated:
 * no requirement: no credential is sent, `token` included;
 * otherwise the first alternative whose schemes are all supported and all have a credential is
   applied in full (header, query parameter, cookie, basic or bearer);
-* an alternative using the `Authorization` header twice (bearer and basic, for example) cannot be
-  satisfied;
+* an alternative in which two schemes write the same header, query parameter or cookie name
+  (compared case-insensitively; bearer and basic both write `Authorization`) cannot be
+  satisfied, so the result never depends on map order;
 * `{}` sends the request anonymously, only when no earlier alternative is satisfiable;
 * nothing satisfiable: an error before the request, naming the operation (`create (POST /path)`)
   and, for each alternative, the missing, unsupported or undeclared scheme names. Values are
@@ -92,8 +101,18 @@ Before any request: a `credentials` key that is not a scheme of the bound servic
 error lists the known names), a key naming an unsupported scheme, an empty value, a basic value
 without `:` (not echoed), a `headers` key that no operation of the bound service declares (the
 error lists the declared names), and unknown or null values are errors. A variable naming an
-unsupported scheme or holding a malformed basic value is an error naming the variable. In
-manifest mode scheme and header names resolve against the bound service only.
+unsupported scheme or holding a malformed basic value is an error naming the variable. A
+configured header with the name of the header of an apiKey scheme that has a credential is an
+error too. In manifest mode scheme and header names resolve against the bound service only.
+
+### Redirects
+
+With nothing configured but `token`, redirects behave exactly as before (the Go HTTP client
+default). Once a credential or a header is configured, a redirect to another origin (scheme, host
+or port differ), which includes an https to http downgrade, is refused with an error that names
+no URL; the Go client would otherwise forward API key headers and configured headers, as it only
+strips `Authorization` and `Cookie`. Same-origin redirects are followed, at most 10, with the
+`Referer` header removed so that a query string API key is not repeated.
 
 ### User agent
 
@@ -102,7 +121,7 @@ Every request sends `User-Agent: terraform-provider-openapi/<version>`. It is no
 ### Secrets
 
 The token, every credential and header value, the basic password, the base64 form of the basic
-pair and the query-escaped form of every value form a scrub list applied to API error bodies,
+pair, and the query-escaped, path-escaped and JSON-escaped forms of every value form a scrub list applied to API error bodies,
 transport error strings and API call logs. The value of every query parameter carrying an API key
 is redacted in any URL placed in an error or a log, including the URL quoted by a transport
 error. The provider attributes are sensitive. The shared-process guard compares a digest of the

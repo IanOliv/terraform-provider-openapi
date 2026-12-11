@@ -62,8 +62,10 @@
   outside the provider and passed through `token` or `credentials` (ADR 0015)
 * Add `x-tf-on-change` on `x-immutable` properties: `replace` (default) keeps planning a
   replacement, `error` makes a change a plan error naming the attribute, with no request; the
-  replacement must then be requested with `terraform apply -replace`. Checked again before the
-  update request when the value is unknown at plan time; works at nested depth. See
+  replacement must then be requested with `terraform apply -replace`. Any difference on an
+  existing resource counts, null on either side included; list elements are compared by
+  position and sets as a whole. Checked again before the update request when the value is
+  unknown at plan time; works at nested depth. See
   [x-tf-on-change.md](docs/architecture/extensions/implemented/x-tf-on-change.md) and
   [ADR 0016](docs/architecture/decisions/0016-reject-on-update-policy.md)
 
@@ -83,8 +85,16 @@
   sessions) instead of silently routing every resource to the last configured endpoint; a
   configuration differing only in `credentials` or `headers` counts as different
 * Remove every configured credential and header value (and the basic password and its base64
-  form) from API error bodies, transport errors and API call logs, and redact query string API
-  keys from every URL in an error or a log
+  form, and the query-, path- and JSON-escaped forms of every value) from API error bodies,
+  transport errors and API call logs, and redact query string API keys from every URL in an
+  error or a log
+* With credentials or headers configured, refuse redirects to another origin (scheme, host or
+  port, https to http included) and drop `Referer` on same-origin redirects; with only `token`,
+  redirects are unchanged
+* Reject at startup a manifest whose service names make environment variables overlap
+  (`foo` and `foo_credential…` or `foo_header…`)
+* Treat an alternative whose schemes write the same header, query parameter or cookie as
+  unsatisfiable, and reject a configured header that collides with a configured apiKey header
 * Return an error diagnostic instead of panicking when a CRUD or import operation runs without
   a configured API client
 * Fail at startup with an explicit message when `x-primary-key` is not a string, names no

@@ -127,6 +127,15 @@ provider "openapi" {
 
 A query string key is redacted from every URL the provider places in an error or a log.
 
+## Redirects
+
+With only `token` configured, redirects are followed as in earlier versions. Once a credential or
+a header is configured:
+
+* a redirect to another origin (scheme, host or port differ), including https to http, is
+  refused with an error; set `url` to the final API location;
+* a redirect within the same origin is followed (at most 10) without a `Referer` header.
+
 
 ## Alternatives: AND and OR
 
@@ -145,6 +154,8 @@ security:
 * `keyHeader` and `session` configured: both are sent.
 * Only `basicAuth` configured: alternative 1 lacks `session`, so basic is sent.
 * Nothing satisfiable before `{}`: the request is sent without credentials.
+* An alternative in which two schemes write the same header, query parameter or cookie name
+  (case-insensitive; bearer and basic both write `Authorization`) is never satisfiable.
 
 Without `{}`, a requirement that nothing satisfies stops the operation before any request:
 
@@ -255,6 +266,10 @@ provider "openapi" {
 
 The `key` credential of `alpha` never reaches `beta`, and `OPENAPI_CREDENTIAL_KEY` is ignored.
 
+Service names whose variables could overlap are refused at startup: a service named like
+`<other>_credential…` or `<other>_header…` would read `OPENAPI_<OTHER>_CREDENTIAL_…` or
+`OPENAPI_<OTHER>_HEADER_…`, the credentials and headers of `<other>`.
+
 
 ## Errors
 
@@ -266,6 +281,9 @@ The `key` credential of `alpha` never reaches `beta`, and `OPENAPI_CREDENTIAL_KE
 | Empty or null credential or header value | Provider configure | `Empty Credential`, `Empty Header Value`, `Null … Value` |
 | `headers` key declared by no operation of the (bound) spec | Provider configure | `Undeclared Header`, listing the declared header names |
 | Same header twice with different case | Provider configure | `Duplicate Header` |
+| A header with the name of a configured apiKey header scheme | Provider configure | `Header Conflicts With a Credential` |
+| Redirect to another origin, with credentials or headers configured | During the request | Redirect refused; no URL shown |
+| Service names with overlapping variables (manifest) | Startup | Names both services |
 | Credentials or headers unknown at configure time | Provider configure | `Unknown … Value` |
 | No alternative of the operation's requirement satisfiable | Before the request | Names the operation and, per alternative, the missing or unsupported schemes |
 | Required header without a value, with headers configured | Before the request | Names the header, the operation and the variable |

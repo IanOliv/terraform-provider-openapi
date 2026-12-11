@@ -33,18 +33,23 @@ for an `x-tf-` extension.
   object or array property, an array items schema or the identity property is a startup error
   naming the property.
 * `x-immutable` alone keeps planning a replacement.
-* With `error`, the attribute keeps `UseNonNullStateForUnknown` and gets a plan modifier instead
-  of `RequiresReplace`: when the prior state value is non-null and the planned value is known and
-  different, the plan fails with an error on that attribute, stating that the API does not allow
-  changing it and that replacement must be requested explicitly with
+* With `error`, the attribute keeps `UseNonNullStateForUnknown` and loses `RequiresReplace`. The
+  resource's `ModifyPlan` compares, for an existing resource (prior state not null as a whole),
+  the prior and planned value of every such attribute: any difference, including null to a
+  value and a value to null, fails the plan with an error on that attribute, stating that the
+  API does not allow changing it and that replacement must be requested explicitly with
   `terraform apply -replace=<resource address>`. Values are not shown.
 * Creation (null prior state) and destroy are unaffected. A replacement requested explicitly
   (`-replace`, `taint`) is planned by Terraform without prior state and is therefore allowed.
 * A planned value unknown at plan time is checked again in Update, before any request; a
   difference fails there with the same message and "No API request was made".
-* List item objects are compared by index, as the framework does for plan modifiers; set
-  elements are matched by value, so a changed set element has no prior value and is not
-  rejected.
+* Nested objects are compared attribute by attribute (a removed object is a change to null).
+  List elements are compared by position: an added or removed element is a change from or to
+  null, and reordering is a change. A set is rejected as a whole when the values of these
+  attributes in its elements differ as a multiset; the error names the set attribute.
+* A resource-level check is used instead of an attribute plan modifier because attribute
+  modifiers do not run for removed list or set elements and see no prior value for changed set
+  elements; an earlier attribute-level version let those changes through to the update request.
 
 
 ## Consequences

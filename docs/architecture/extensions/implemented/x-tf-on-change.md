@@ -14,7 +14,11 @@ Chooses what a change to an [`x-immutable`](x-immutable.md) property does in a T
 
 * `replace`: the plan destroys and recreates the resource. This is the behaviour of
   `x-immutable` alone.
-* `error`: the plan fails with an error naming the attribute, and nothing is sent to the API.
+* `error`: on an existing resource, any change of the value (including setting it when it was
+  null and removing it) fails the plan with an error naming the attribute, and nothing is sent
+  to the API. Inside lists, elements are compared by position, so adding, removing or reordering
+  elements is a change; inside sets, a change of these values in any element is rejected for the
+  whole set.
   Replacement must be requested explicitly with `terraform apply -replace=<resource address>`
   (or `terraform taint`). Creating and destroying the resource are not affected.
 

@@ -72,6 +72,11 @@ The global `OPENAPI_URL`, `OPENAPI_TOKEN`, `OPENAPI_INSECURE`, `OPENAPI_CREDENTI
 `OPENAPI_HEADER_<NAME>` are **not read** in manifest mode. A single global credential would
 otherwise reach every service's endpoint.
 
+A service whose upper-cased name equals or starts with `<OTHER>_CREDENTIAL` or `<OTHER>_HEADER`
+of another service is refused at startup (for example `foo` and `foo_credential`), because
+`OPENAPI_FOO_CREDENTIAL_TOKEN` would be both the token of `foo_credential` and the credential of
+scheme `token` of `foo`.
+
 `<NAME>` is the scheme or header name in upper case with every character other than `A-Z` and
 `0-9` replaced by `_`. Scheme and header names are resolved against the bound service's spec
 only: a `credentials` or `headers` key of another service is an error. See
@@ -183,6 +188,7 @@ a `service` attribute, empty in single-spec mode. See
 |---|---|---|
 | Both or neither of `OPENAPI_SPEC` / `OPENAPI_MANIFEST` set | Startup | `error: ...` naming the variables |
 | Invalid manifest, unreadable spec, name collision | Startup | `error: ...` naming the rule, service or both owners |
+| Two service names whose environment variables overlap (`foo`, `foo_credential…`, `foo_header…`) | Startup | `error: ...` naming both services |
 | `service` not declared in the manifest | Provider configure | `Unknown Service`, listing the known services |
 | `service` omitted with several services | Provider configure | `Missing Service`, listing the known services |
 | `service` set in single-spec mode | Provider configure | `Service Not Supported Without a Manifest` |
