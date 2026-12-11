@@ -324,6 +324,11 @@ func buildResourceSpec(name, singular string, g *resourceGroup) (*ResourceSpec, 
 		}
 	}
 
+	if identity != nil && identity.RejectChange {
+		return nil, fmt.Errorf("property %q is the identity of the resource; %s is not supported "+
+			"on it", identity.OASName, extOnChange)
+	}
+
 	if g.nested != nil {
 		if identity == nil {
 			return nil, &skipError{msg: fmt.Sprintf("no property identifies the resource for "+

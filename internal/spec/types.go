@@ -35,13 +35,16 @@ type FieldSpec struct {
 
 	// Behaviour
 
-	Computed    bool // readOnly: true OR not in write body
-	Immutable   bool // x-immutable: true triggers RequiresReplace
-	Required    bool // required in OAS schema and writable
-	Sensitive   bool // x-sensitive: true
-	Unordered   bool // x-unordered: true; API may return items in any order
-	UniqueItems bool // uniqueItems: true; elements must be distinct
-	Writable    bool // present in POST request body
+	Computed  bool // readOnly: true OR not in write body
+	Immutable bool // x-immutable: true triggers RequiresReplace
+	// RejectChange is set by x-tf-on-change: error on an x-immutable property: a change is a plan
+	// error instead of a replacement.
+	RejectChange bool `json:",omitempty"`
+	Required     bool // required in OAS schema and writable
+	Sensitive    bool // x-sensitive: true
+	Unordered    bool // x-unordered: true; API may return items in any order
+	UniqueItems  bool // uniqueItems: true; elements must be distinct
+	Writable     bool // present in POST request body
 
 	// Metadata
 

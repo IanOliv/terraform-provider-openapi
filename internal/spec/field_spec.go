@@ -194,6 +194,9 @@ func buildFieldSpecAt(
 	f.Writable = isWritableField(schema, writable) // must be first: others depend on it
 	f.Computed = isComputedField(schema, f.Type, f.Writable, fieldDesc)
 	f.Immutable = isImmutableField(schema, fieldDesc)
+	if f.RejectChange, err = rejectsChange(schema, f, oasPath); err != nil {
+		return nil, err
+	}
 	f.Required = required && f.Writable
 	f.Sensitive = isSensitiveField(schema, name)
 	f.Unordered = isUnorderedField(schema, fieldDesc)
