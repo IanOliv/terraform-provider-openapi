@@ -18,7 +18,7 @@ poll the resource until it reaches a target state. This requires three things:
 2. **Finding the status field**: the field in the response body whose value indicates the current
    state of the resource. Drafted: `x-tf-status` on the schema object (not the field), with a
    fallback heuristic for fields named `status` or `state`. See the `x-tf-status` entry in
-   [extensions/planned/x-tf-status.md](../extensions/planned/x-tf-status.md).
+   [extensions/undecided/x-tf-status.md](../extensions/undecided/x-tf-status.md).
 3. **Knowing which values are target, error, or pending**: OAS3 exposes all possible values via
    `enum` on the status field, but does not distinguish the three categories the provider needs:
     * **Target states**: values that stop polling and signal success (e.g. `running`, `active`).

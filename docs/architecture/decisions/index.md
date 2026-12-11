@@ -20,3 +20,4 @@ See [documenting architecture decisions](https://cognitect.com/blog/2011/11/15/d
 | [0014](0014-nested-resources-and-composite-identity.md) | Nested resources and composite identity | Accepted |
 | [0015](0015-authentication-security-schemes-headers-user-agent.md) | Authentication from OpenAPI security schemes, request headers and user agent | Accepted |
 | [0016](0016-reject-on-update-policy.md) | Reject-on-update policy for immutable fields | Accepted |
+| [0017](0017-dikhan-parity-capabilities-not-implemented.md) | Dikhan parity: capabilities not implemented | Accepted |

@@ -37,6 +37,11 @@ semantics (must be renamed).
 * **`x-tf-` prefix** for Terraform-specific mechanics: `x-tf-exclude`, `x-tf-status`,
   `x-tf-name`, `x-tf-field-name`, `x-tf-on-change` (added by ADR 0016).
 
+Note (2026-12-11): the ordering extension listed above as `x-ignore-order` was implemented as
+[`x-unordered`](../extensions/implemented/x-unordered.md); the provider does not read
+`x-ignore-order`. Dikhan spellings are not accepted as aliases
+([ADR 0017](0017-dikhan-parity-capabilities-not-implemented.md#i-dikhan-extension-spellings-as-aliases)).
+
 
 ## Consequences
 
