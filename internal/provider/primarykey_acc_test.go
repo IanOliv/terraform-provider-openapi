@@ -3,6 +3,7 @@ package provider
 import (
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -235,4 +236,70 @@ resource "openapi_token" "k" {
 		},
 	})
 	assertOwnTrafficOnly(t, "legacy", api, keyedToken, "/api/v1/tokens/")
+}
+
+// TestAccPrimaryKey_createResponseWithoutUserKey creates a team whose create response omits the
+// client-chosen slug: the planned slug becomes the identity and later requests use it.
+func TestAccPrimaryKey_createResponseWithoutUserKey(t *testing.T) {
+	api := newKeyedServer(t).withoutOnCreate("teams", "slug")
+	factories := accFactories(t, map[string]string{
+		"OPENAPI_SPEC":  fixture("acc_keyed.yaml"),
+		"OPENAPI_URL":   api.URL(),
+		"OPENAPI_TOKEN": keyedToken,
+	})
+	config := teamConfig(`provider "openapi" {}`, "openapi_team", "core", "Core")
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		CheckDestroy:             checkEmpty(map[*crudServer]string{api: "teams"}),
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("openapi_team.t", "slug", "core"),
+					func(*terraform.State) error {
+						for _, r := range api.Requests() {
+							if r.Method == http.MethodPost {
+								return nil
+							}
+						}
+						return fmt.Errorf("no create request recorded")
+					},
+				),
+			},
+			{Config: config, PlanOnly: true},
+			{
+				Config: config,
+				Check:  checkItemPaths(api, "teams", "core"),
+			},
+		},
+	})
+}
+
+// TestAccPrimaryKey_createResponseWithoutServerKey creates a token whose create response omits
+// the server-assigned serial: the provider cannot track the object and says so.
+func TestAccPrimaryKey_createResponseWithoutServerKey(t *testing.T) {
+	api := newKeyedServer(t).withoutOnCreate("tokens", "serial")
+	factories := accFactories(t, map[string]string{
+		"OPENAPI_SPEC":  fixture("acc_keyed.yaml"),
+		"OPENAPI_URL":   api.URL(),
+		"OPENAPI_TOKEN": keyedToken,
+	})
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{{
+			Config: `
+provider "openapi" {}
+
+resource "openapi_token" "k" {
+  label = "ci"
+}
+`,
+			ExpectError: regexp.MustCompile(`(?s)Created token Has No Identity.*` + wrappedText(
+				`The API created a token at collection path /api/v1/tokens/, but its response `+
+					`carries no value for the identity attribute "number"`)),
+		}},
+	})
+	if !t.Skipped() && api.Count("tokens") != 1 {
+		t.Errorf("tokens = %d, want the created object", api.Count("tokens"))
+	}
 }

@@ -3,6 +3,7 @@ package provider
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/republique-et-canton-de-geneve/terraform-provider-openapi/internal/spec"
 )
@@ -112,7 +113,7 @@ func buildCatalog(prefix string, manifestMode bool, services []catalogService) (
 						"data source type %q of %s clashes with the built-in catalog data "+
 							"source %q; %s",
 						dataSourceName, entry.owner(), manifestDataSource,
-						collisionHint(entry, entry))
+						collisionHint(entry, entry)+nestedCollisionHint(entry))
 				}
 				if other, ok := dataSourceOwners[dataSourceName]; ok {
 					return nil, collisionError("data source", dataSourceName, other, entry)
@@ -127,11 +128,28 @@ func buildCatalog(prefix string, manifestMode bool, services []catalogService) (
 
 // collisionError reports two catalog entries that produce the same type name.
 func collisionError(kind, name string, first, second catalogEntry) error {
-	return fmt.Errorf("%s type %q is produced by both %s (%s) and %s (%s); %s",
+	return fmt.Errorf("%s type %q is produced by both %s (%s) and %s (%s); %s%s",
 		kind, name,
 		first.owner(), first.Spec.ItemPath,
 		second.owner(), second.Spec.ItemPath,
-		collisionHint(first, second))
+		collisionHint(first, second), nestedCollisionHint(first, second))
+}
+
+// nestedCollisionHint names the nested resources of a collision: their types are discovered
+// from nested paths, which earlier versions ignored, and renaming or excluding them resolves it.
+func nestedCollisionHint(entries ...catalogEntry) string {
+	var nested []string
+	for _, e := range entries {
+		if len(e.Spec.ParentParams) > 0 {
+			nested = append(nested, e.Spec.ItemPath)
+		}
+	}
+	if len(nested) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; the type of %s comes from a nested path discovered since nested "+
+		"resources are supported: set `x-tf-name` on it, or `x-tf-exclude: true` to keep it "+
+		"out", strings.Join(nested, " and "))
 }
 
 // collisionHint suggests how to resolve a collision.

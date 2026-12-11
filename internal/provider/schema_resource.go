@@ -105,19 +105,12 @@ func buildTimeoutsBlock(t spec.ResourceTimeouts) schema.Block {
 // fieldToResourceSchemaAttr converts a FieldSpec to the appropriate Terraform schema attribute,
 // applying plan modifiers for immutable and computed fields.
 func fieldToResourceSchemaAttr(f *spec.FieldSpec) schema.Attribute {
-	// A parent path parameter of a nested resource: required, and a new parent is a new resource.
-	if f.PathParam != "" {
-		if f.Type == "integer" {
-			return schema.Int64Attribute{
-				MarkdownDescription: f.Description,
-				Required:            true,
-				PlanModifiers:       []planmodifier.Int64{int64planmodifier.RequiresReplace()},
-			}
-		}
+	// A parent path parameter of a nested resource: a required string, and a new parent is a new
+	// resource.
+	if f.Synthetic {
 		return schema.StringAttribute{
 			MarkdownDescription: f.Description,
 			Required:            true,
-			Sensitive:           f.Sensitive,
 			PlanModifiers:       []planmodifier.String{stringplanmodifier.RequiresReplace()},
 		}
 	}

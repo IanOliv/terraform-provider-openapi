@@ -105,8 +105,8 @@ resource "%[2]s_project_variable" "log" {
 }
 
 resource "%[2]s_project_environment" "e" {
-  project = %[2]s_project.p.id
-  name    = "staging"
+  parent_project = %[2]s_project.p.id
+  name           = "staging"
 }
 
 data "%[2]s_project_variables" "all" {
@@ -132,7 +132,9 @@ func oneLevelSteps(api *crudServer, providerBlock, prefix string) []resource.Tes
 				resource.TestCheckResourceAttr(mode, "project", "1"),
 				resource.TestCheckResourceAttr(mode, "key", "APP:MODE"),
 				resource.TestCheckResourceAttr(mode, "value", "dev"),
+				// project is the ordinary property the API echoes; parent_project is the parent.
 				resource.TestCheckResourceAttr(env, "project", "1"),
+				resource.TestCheckResourceAttr(env, "parent_project", "1"),
 				resource.TestCheckResourceAttrSet(env, "id"),
 				resource.TestCheckResourceAttr(list, "project", "1"),
 				resource.TestCheckResourceAttr(list, "items.#", "2"),
@@ -141,7 +143,7 @@ func oneLevelSteps(api *crudServer, providerBlock, prefix string) []resource.Tes
 				checkRequested(api, "POST", "/api/v1/projects/1/variables/"),
 				checkRequested(api, "POST", "/api/v1/projects/1/environments/"),
 				checkRequested(api, "GET", "/api/v1/projects/1/variables/"),
-				checkNoParentInBodies(api, "project"),
+				checkNoParentInBodies(api, "project", "parent_project"),
 			),
 		},
 		{
@@ -252,8 +254,8 @@ resource "openapi_project" "p" {
 }
 
 resource "openapi_project_environment" "e" {
-  project = openapi_project.p.id
-  name    = "staging"
+  parent_project = openapi_project.p.id
+  name           = "staging"
 }
 
 resource "openapi_project_environment_secret" "s" {
@@ -360,15 +362,15 @@ resource "openapi_project_environment_secret" "s" {
 provider "openapi" {}
 
 resource "openapi_project_environment" "e" {
-  project = 1
-  name    = "n"
+  parent_project = "1"
+  name           = "n"
 }
 `
 	for _, tc := range []struct {
 		name, config, address, id, want string
 	}{
 		{"missing separator", variable, "openapi_project_variable.v", "1",
-			`import ID "1" does not match the format "{project}:{key}": separator ":" after {project} not found`},
+			`the import ID does not match the format "{project}:{key}": separator ":" after {project} not found`},
 		{"empty parent", variable, "openapi_project_variable.v", ":K",
 			`the value of {project} is empty`},
 		{"empty identity", variable, "openapi_project_variable.v", "1:",
@@ -379,8 +381,8 @@ resource "openapi_project_environment" "e" {
 			`does not match the format "{project}/{environment}/{secret}": separator "/" after {environment} not found`},
 		{"too many parts", secret, "openapi_project_environment_secret.s", "1/2/3/4",
 			`the value of {secret} contains "/"`},
-		{"integer parent", environment, "openapi_project_environment.e", "x/2",
-			`the value of {project} must be an integer, got "x"`},
+		{"default format without separator", environment, "openapi_project_environment.e", "secret-value",
+			`the import ID does not match the format "{project}/{environment}": separator "/" after {project} not found`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resource.Test(t, resource.TestCase{
@@ -396,4 +398,143 @@ resource "openapi_project_environment" "e" {
 		})
 	}
 	assertNoRequests(t, map[string]*crudServer{"nested": api})
+}
+
+// TestAccNested_parentNameNotFromProperty manages a team below an org whose path parameter
+// {name} shares its name with the team property name. The parent is the synthetic parent_name;
+// the team name must never select the org in a URL.
+func TestAccNested_parentNameNotFromProperty(t *testing.T) {
+	api := newCRUDServer(t, nestedToken, "orgs", "teams").
+		withKey("orgs", "name", true).
+		withKey("teams", "slug", true)
+	factories := accFactories(t, map[string]string{
+		"OPENAPI_SPEC":  fixture("acc_parents.yaml"),
+		"OPENAPI_URL":   api.URL(),
+		"OPENAPI_TOKEN": nestedToken,
+	})
+	config := func(teamName string) string {
+		return fmt.Sprintf(`
+provider "openapi" {}
+
+resource "openapi_org" "o" {
+  name    = "acme"
+  display = "Acme"
+}
+
+resource "openapi_org_team" "t" {
+  parent_name = openapi_org.o.name
+  slug        = "core"
+  name        = %q
+}
+
+data "openapi_org_teams" "all" {
+  parent_name = openapi_org.o.name
+  depends_on  = [openapi_org_team.t]
+}
+`, teamName)
+	}
+	const team = "openapi_org_team.t"
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		CheckDestroy:             checkEmpty(map[*crudServer]string{api: "orgs"}),
+		Steps: []resource.TestStep{
+			{
+				Config: config("Core team"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(team, "parent_name", "acme"),
+					resource.TestCheckResourceAttr(team, "name", "Core team"),
+					resource.TestCheckResourceAttr("data.openapi_org_teams.all", "items.0.name", "Core team"),
+					checkRequested(api, "POST", "/api/v1/orgs/acme/teams/"),
+					checkRequested(api, "GET", "/api/v1/orgs/acme/teams/"),
+					checkItems(api, "orgs/acme/teams", "Core team"),
+				),
+			},
+			{
+				Config: config("Core platform"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(team, "name", "Core platform"),
+					checkRequested(api, "PATCH", "/api/v1/orgs/acme/teams/core/"),
+					checkRequested(api, "GET", "/api/v1/orgs/acme/teams/core/"),
+					checkNoParentInBodies(api, "parent_name"),
+					checkItems(api, "orgs/acme/teams", "Core platform"),
+				),
+			},
+			{Config: config("Core platform"), PlanOnly: true},
+			{
+				Config:                               config("Core platform"),
+				ResourceName:                         team,
+				ImportState:                          true,
+				ImportStateId:                        "acme/core",
+				ImportStateVerify:                    true,
+				ImportStateVerifyIdentifierAttribute: "slug",
+			},
+		},
+	})
+	assertPathsMatch(t, api,
+		`/api/v1/orgs/`,
+		`/api/v1/orgs/acme/`,
+		`/api/v1/orgs/acme/teams/`,
+		`/api/v1/orgs/acme/teams/core/`)
+}
+
+// TestAccNested_idPrefixParameters manages a member at /projects/{id}/members/{id2}/, where the
+// parent parameter {id} shares its name with the member's own identity property id.
+func TestAccNested_idPrefixParameters(t *testing.T) {
+	api := newCRUDServer(t, nestedToken, "projects", "members")
+	factories := accFactories(t, map[string]string{
+		"OPENAPI_SPEC":  fixture("acc_parents.yaml"),
+		"OPENAPI_URL":   api.URL(),
+		"OPENAPI_TOKEN": nestedToken,
+	})
+	config := func(user string) string {
+		return fmt.Sprintf(`
+provider "openapi" {}
+
+resource "openapi_project" "p" {
+  title = "alpha"
+}
+
+resource "openapi_project_member" "m" {
+  parent_id = openapi_project.p.id
+  user      = %q
+}
+`, user)
+	}
+	const member = "openapi_project_member.m"
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		CheckDestroy:             checkEmpty(map[*crudServer]string{api: "projects"}),
+		Steps: []resource.TestStep{
+			{
+				Config: config("ana"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(member, "parent_id", "1"),
+					resource.TestCheckResourceAttr(member, "id", "2"),
+					checkRequested(api, "POST", "/api/v1/projects/1/members/"),
+				),
+			},
+			{
+				Config: config("bob"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(member, "user", "bob"),
+					checkRequested(api, "PATCH", "/api/v1/projects/1/members/2/"),
+					checkNoParentInBodies(api, "parent_id"),
+				),
+			},
+			{Config: config("bob"), PlanOnly: true},
+			{
+				Config:                               config("bob"),
+				ResourceName:                         member,
+				ImportState:                          true,
+				ImportStateId:                        "1/2",
+				ImportStateVerify:                    true,
+				ImportStateVerifyIdentifierAttribute: "id",
+			},
+		},
+	})
+	assertPathsMatch(t, api,
+		`/api/v1/projects/`,
+		`/api/v1/projects/1/`,
+		`/api/v1/projects/1/members/`,
+		`/api/v1/projects/1/members/2/`)
 }

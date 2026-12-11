@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/republique-et-canton-de-geneve/terraform-provider-openapi/internal/spec"
 )
 
@@ -34,7 +35,7 @@ func TestParseImportID(t *testing.T) {
 		t.Fatalf("got %v, %v", got, err)
 	}
 	for id, want := range map[string]string{
-		"12":        `import ID "12" does not match the format "{project}:{key}": separator ":" after {project} not found`,
+		"12":        `the import ID does not match the format "{project}:{key}": separator ":" after {project} not found`,
 		":K":        `the value of {project} is empty`,
 		"12:":       `the value of {key} is empty`,
 		"":          `separator ":" after {project} not found`,
@@ -53,27 +54,15 @@ func TestParseImportID(t *testing.T) {
 			t.Errorf("parseImportID(%q) succeeded, want an error", id)
 			continue
 		}
+		// The ID and its values may be sensitive: errors never echo them.
+		for _, secret := range []string{`"12"`, "a/b", "K/L", "p/e/7"} {
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("parseImportID(%q) error %q echoes %s", id, err, secret)
+			}
+		}
 		if want != "" && !strings.Contains(err.Error(), want) {
 			t.Errorf("parseImportID(%q) = %q, want %q", id, err, want)
 		}
-	}
-}
-
-func TestImportValue(t *testing.T) {
-	intParent := &spec.FieldSpec{Name: "project", Type: "integer", PathParam: "project"}
-	if v, err := importValue(intParent, "42"); err != nil || !v.Equal(types.Int64Value(42)) {
-		t.Errorf("integer parent: %v, %v", v, err)
-	}
-	if _, err := importValue(intParent, "x"); err == nil ||
-		err.Error() != `the value of {project} must be an integer, got "x"` {
-		t.Errorf("integer parent error: %v", err)
-	}
-	intID := &spec.FieldSpec{Name: "id", Type: "integer", IsID: true}
-	if v, err := importValue(intID, "7"); err != nil || !v.Equal(types.StringValue("7")) {
-		t.Errorf("identity stays a string: %v, %v", v, err)
-	}
-	if v, err := importValue(nil, "s"); err != nil || !v.Equal(types.StringValue("s")) {
-		t.Errorf("synthetic: %v, %v", v, err)
 	}
 }
 
@@ -125,10 +114,15 @@ func TestNested_Registration(t *testing.T) {
 		t.Errorf("key = %+v", v.tfSchema.Attributes["key"])
 	}
 
+	// The item property named like the parent stays an ordinary computed attribute; the parent
+	// is the synthetic parent_project.
 	e := findResource(t, p, "openapi_project_environment")
-	envProject, ok := e.tfSchema.Attributes["project"].(schema.Int64Attribute)
-	if !ok || !envProject.Required || envProject.Computed || len(envProject.PlanModifiers) != 1 {
-		t.Errorf("property-backed project = %+v", e.tfSchema.Attributes["project"])
+	if a, ok := e.tfSchema.Attributes["project"].(schema.Int64Attribute); !ok || a.Required || !a.Computed {
+		t.Errorf("ordinary project = %+v", e.tfSchema.Attributes["project"])
+	}
+	if a, ok := e.tfSchema.Attributes["parent_project"].(schema.StringAttribute); !ok || !a.Required ||
+		len(a.PlanModifiers) != 1 {
+		t.Errorf("parent_project = %+v", e.tfSchema.Attributes["parent_project"])
 	}
 
 	ds := findDataSource(t, p, "openapi_project_environment_secrets")
@@ -188,11 +182,13 @@ func TestNested_RequestBodyOmitsParents(t *testing.T) {
 	e := findResource(t, p, "openapi_project_environment")
 	envPlan := types.ObjectValueMust(map[string]attr.Type{
 		"id": types.StringType, "project": types.Int64Type, "name": types.StringType,
+		"parent_project": types.StringType,
 	}, map[string]attr.Value{
-		"id": types.StringUnknown(), "project": types.Int64Value(12), "name": types.StringValue("n"),
+		"id": types.StringUnknown(), "project": types.Int64Unknown(), "name": types.StringValue("n"),
+		"parent_project": types.StringValue("12"),
 	})
 	if body := e.requestBody(envPlan); len(body) != 1 || body["name"] != "n" {
-		t.Errorf("environment body = %v, want the read-only project property omitted", body)
+		t.Errorf("environment body = %v, want name only", body)
 	}
 	path, err := e.collectionPath(envPlan)
 	if err != nil || path != "/api/v1/projects/12/environments/" {
@@ -318,7 +314,80 @@ paths:
 	_, err := NewWithEnv("test", envMap(map[string]string{"OPENAPI_SPEC": writeSpec(t, body)}))
 	want := `resource type "openapi_project_variable" is produced by both project_variable ` +
 		`(/api/project-variables/{id}/) and project_variable (/api/projects/{project}/variables/{id}/)`
-	if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "`x-tf-name`") {
+	nested := "the type of /api/projects/{project}/variables/{id}/ comes from a nested path " +
+		"discovered since nested resources are supported: set `x-tf-name` on it, or " +
+		"`x-tf-exclude: true` to keep it out"
+	if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), nested) {
 		t.Fatalf("error = %v, want %q", err, want)
+	}
+}
+
+// objectWith builds an object of attrTypes with null values except values.
+func objectWith(t *testing.T, attrTypes map[string]attr.Type, values map[string]attr.Value) types.Object {
+	t.Helper()
+	attrs := make(map[string]attr.Value, len(attrTypes))
+	for name, typ := range attrTypes {
+		v, ok := values[name]
+		if !ok {
+			nv, err := typ.ValueFromTerraform(t.Context(), tftypes.NewValue(typ.TerraformType(t.Context()), nil))
+			if err != nil {
+				t.Fatalf("null %s: %v", name, err)
+			}
+			v = nv
+		}
+		attrs[name] = v
+	}
+	return types.ObjectValueMust(attrTypes, attrs)
+}
+
+// TestFlatItemPath_LegacySubstitution pins the request paths of a flat resource to the
+// substitution used before nested resources: the identity goes into the path as is, with no
+// escaping and no rejection, exactly as `git show 7ff499c:internal/spec/types.go` did.
+func TestFlatItemPath_LegacySubstitution(t *testing.T) {
+	r := findResource(t, newTestProvider(t, map[string]string{"OPENAPI_SPEC": fixture("acc_legacy.yaml")}),
+		"openapi_gadget")
+	legacy := func(id string) string { // ResolvedItemPath as of 7ff499c
+		return strings.ReplaceAll(r.spec.ItemPath, "{"+r.spec.IDPathParam+"}", id)
+	}
+	for id, want := range map[string]string{
+		"a b":        "/api/v1/gadgets/a b/",
+		"grp%2Fproj": "/api/v1/gadgets/grp%2Fproj/",
+		"x/y":        "/api/v1/gadgets/x/y/",
+		"a;b,c":      "/api/v1/gadgets/a;b,c/",
+		"ü":          "/api/v1/gadgets/ü/",
+		"42":         "/api/v1/gadgets/42/",
+	} {
+		var diags diag.Diagnostics
+		got, ok := r.itemPath(objectWith(t, r.attrTypes, map[string]attr.Value{"id": types.StringValue(id)}),
+			"read", &diags)
+		if !ok || diags.HasError() || got != want || got != legacy(id) {
+			t.Errorf("itemPath(%q) = %q, %v, %v; want %q", id, got, ok, diags, want)
+		}
+	}
+	got, err := r.collectionPath(objectWith(t, r.attrTypes, nil))
+	if err != nil || got != r.spec.ListPath {
+		t.Errorf("collectionPath = %q, %v; want %q", got, err, r.spec.ListPath)
+	}
+}
+
+func TestWithPlannedIdentity(t *testing.T) {
+	slug := &spec.FieldSpec{Name: "slug", OASName: "slug", IsID: true, PrimaryKey: true, Writable: true}
+	raw := map[string]any{"id": 1.0}
+	got := withPlannedIdentity(raw, map[string]any{"slug": "core"}, []*spec.FieldSpec{slug})
+	if got["slug"] != "core" || got["id"] != 1.0 || raw["slug"] != nil {
+		t.Errorf("got %v (raw %v); want the planned slug added to a copy", got, raw)
+	}
+	if got := withPlannedIdentity(map[string]any{"slug": "api"}, map[string]any{"slug": "core"},
+		[]*spec.FieldSpec{slug}); got["slug"] != "api" {
+		t.Errorf("the API value wins, got %v", got)
+	}
+	for name, f := range map[string]*spec.FieldSpec{
+		"server-assigned": {Name: "serial", OASName: "serial", IsID: true, PrimaryKey: true},
+		"implicit id":     {Name: "id", OASName: "id", IsID: true, Writable: true},
+	} {
+		if got := withPlannedIdentity(map[string]any{}, map[string]any{f.OASName: "v"},
+			[]*spec.FieldSpec{f}); got[f.OASName] != nil {
+			t.Errorf("%s: got %v, want no fallback", name, got)
+		}
 	}
 }

@@ -45,6 +45,9 @@ type collectionKind struct {
 	// parentField, when set on a nested collection, is the property the server fills with the
 	// integer key of the parent item on create, as APIs echoing a foreign key do.
 	parentField string
+	// omitOnCreate, when set, is a property left out of the create response, as APIs that answer
+	// a create with a partial object do.
+	omitOnCreate string
 }
 
 // crudServer is a generic in-memory REST API for acceptance tests. Under basePath it serves, for
@@ -94,6 +97,17 @@ func (self *crudServer) withKey(collection, field string, clientAssigned bool) *
 	defer self.mu.Unlock()
 	kind := self.kinds[collection]
 	kind.field, kind.clientAssigned = field, clientAssigned
+	self.kinds[collection] = kind
+	return self
+}
+
+// withoutOnCreate makes the create response of a collection omit field. It returns the server for
+// chaining.
+func (self *crudServer) withoutOnCreate(collection, field string) *crudServer {
+	self.mu.Lock()
+	defer self.mu.Unlock()
+	kind := self.kinds[collection]
+	kind.omitOnCreate = field
 	self.kinds[collection] = kind
 	return self
 }
@@ -371,7 +385,13 @@ func (self *crudServer) create(
 		body[kind.parentField] = n
 	}
 	items[key] = body
-	writeJSON(w, http.StatusCreated, body)
+	response := make(map[string]any, len(body))
+	for k, v := range body {
+		if k != kind.omitOnCreate {
+			response[k] = v
+		}
+	}
+	writeJSON(w, http.StatusCreated, response)
 }
 
 // --- acceptance test provider factories ----------------------------------------------------------

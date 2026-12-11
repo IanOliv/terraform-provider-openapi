@@ -36,11 +36,12 @@ func importFormatText(parts []spec.ImportPart) string {
 
 // parseImportID splits an import ID by the separators of its format and returns the value of
 // every part by attribute name. Each separator is matched at its first occurrence, so only the
-// last value may contain a separator. Every value must be non-empty and free of "/".
+// last value may contain a separator. Every value must be non-empty and free of "/". Errors state
+// the expected format and the failing part, never the ID or its values, which may be sensitive.
 func parseImportID(id string, parts []spec.ImportPart) (map[string]string, error) {
 	format := importFormatText(parts)
 	malformed := func(reason string) error {
-		return fmt.Errorf("import ID %q does not match the format %q: %s", id, format, reason)
+		return fmt.Errorf("the import ID does not match the format %q: %s", format, reason)
 	}
 	values := make(map[string]string, len(parts))
 	rest := id
@@ -62,19 +63,6 @@ func parseImportID(id string, parts []spec.ImportPart) (map[string]string, error
 		values[p.Attr] = v
 	}
 	return values, nil
-}
-
-// importValue converts an import ID value to the Terraform value of its attribute: an integer
-// parent property must parse as an integer; identities and every other value are strings.
-func importValue(f *spec.FieldSpec, v string) (attr.Value, error) {
-	if f == nil || f.IsID || f.Type != "integer" {
-		return types.StringValue(v), nil
-	}
-	n, err := strconv.ParseInt(v, 10, 64)
-	if err != nil {
-		return nil, fmt.Errorf("the value of {%s} must be an integer, got %q", f.PathParam, v)
-	}
-	return types.Int64Value(n), nil
 }
 
 // apiFields returns the fields read from API responses, without synthetic parent attributes.

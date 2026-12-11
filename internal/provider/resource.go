@@ -159,9 +159,48 @@ func (self *DynamicResource) Create(
 	tflog.Debug(ctx, fmt.Sprintf("Created %s successfully", self.spec.SingularName),
 		map[string]any{"id": raw[self.identityOASName()]})
 
-	state, diags := self.buildStateWithTimeouts(raw, timeoutsBlock, plan)
+	state, diags := self.buildStateWithTimeouts(withPlannedIdentity(raw, body, self.spec.Fields), timeoutsBlock, plan)
 	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if self.identityField() != nil && extractID(state, self.spec.IDField) == "" {
+		resp.Diagnostics.AddError(
+			"Created "+self.spec.SingularName+" Has No Identity",
+			fmt.Sprintf("The API created a %s at collection path %s, but its response carries no "+
+				"value for the identity attribute %q, so Terraform cannot track it. The object "+
+				"exists in the API and must be found and removed or imported manually.",
+				self.spec.SingularName, self.spec.ListPath, self.spec.IDField))
+		return
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
+}
+
+// identityField returns the field of the identity property, or nil when the resource has none.
+func (self *DynamicResource) identityField() *spec.FieldSpec {
+	for _, f := range self.spec.Fields {
+		if f.IsID {
+			return f
+		}
+	}
+	return nil
+}
+
+// withPlannedIdentity fills a create response that lacks a user-set identity, declared by
+// x-primary-key on a writable property, with the value sent in the create body.
+func withPlannedIdentity(raw, body map[string]any, fields []*spec.FieldSpec) map[string]any {
+	for _, f := range fields {
+		if !f.IsID || !f.PrimaryKey || !f.Writable || raw[f.OASName] != nil || body[f.OASName] == nil {
+			continue
+		}
+		filled := make(map[string]any, len(raw)+1)
+		for k, v := range raw {
+			filled[k] = v
+		}
+		filled[f.OASName] = body[f.OASName]
+		return filled
+	}
+	return raw
 }
 
 // Read GETs the item endpoint and refreshes state; removes the resource if it returns 404.
@@ -348,24 +387,9 @@ func (self *DynamicResource) ImportState(
 		return
 	}
 	for _, part := range self.spec.ImportID {
-		value, err := importValue(self.field(part.Attr), values[part.Attr])
-		if err != nil {
-			resp.Diagnostics.AddError("Invalid Import ID",
-				fmt.Sprintf("Unable to import %s: %s. No API request was made.", self.typeName, err))
-			return
-		}
-		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(part.Attr), value)...)
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(part.Attr),
+			types.StringValue(values[part.Attr]))...)
 	}
-}
-
-// field returns the field spec of a top-level attribute, or nil.
-func (self *DynamicResource) field(name string) *spec.FieldSpec {
-	for _, f := range self.spec.Fields {
-		if f.Name == name {
-			return f
-		}
-	}
-	return nil
 }
 
 // pathValues collects the path parameter values held by a plan or state object: the parent
@@ -385,12 +409,20 @@ func (self *DynamicResource) pathValues(obj types.Object, withIdentity bool) map
 // collectionPath resolves the collection path of the resource from the parent attributes of a
 // plan.
 func (self *DynamicResource) collectionPath(plan types.Object) (string, error) {
+	if len(self.spec.ParentParams) == 0 {
+		return self.spec.ListPath, nil
+	}
 	return spec.ResolvePath(self.spec.ListPath, self.pathValues(plan, false))
 }
 
 // itemPath resolves the item path of the resource from a state object, adding an error
-// diagnostic naming the operation when a value cannot be placed in the path.
+// diagnostic naming the operation when a value cannot be placed in the path. A flat resource
+// keeps the substitution it always had: the identity is placed in the path as is, unescaped.
+// A nested resource escapes every value and refuses empty values and values containing "/".
 func (self *DynamicResource) itemPath(state types.Object, op string, diags *diag.Diagnostics) (string, bool) {
+	if len(self.spec.ParentParams) == 0 {
+		return self.spec.ResolvedItemPath(extractID(state, self.spec.IDField)), true
+	}
 	p, err := spec.ResolvePath(self.spec.ItemPath, self.pathValues(state, true))
 	if err != nil {
 		diags.AddError("Invalid Path Parameter",
@@ -400,25 +432,16 @@ func (self *DynamicResource) itemPath(state types.Object, op string, diags *diag
 	return p, true
 }
 
-// requestBody converts a plan to a request body. Synthetic parent attributes are never sent, and
-// neither are read-only properties that supply a parent path parameter.
+// requestBody converts a plan to a request body. Synthetic parent attributes are never sent.
 func (self *DynamicResource) requestBody(plan types.Object) map[string]any {
-	body := attrMapToJSON(plan.Attributes(), self.spec.Fields)
-	for _, f := range self.spec.Fields {
-		if f.PathParam != "" && !f.Synthetic && !f.Writable {
-			delete(body, f.OASName)
-		}
-	}
-	return body
+	return attrMapToJSON(plan.Attributes(), self.spec.Fields)
 }
 
 // identityOASName returns the OAS property name of the identity, or IDField when no property is
 // the identity.
 func (self *DynamicResource) identityOASName() string {
-	for _, f := range self.spec.Fields {
-		if f.IsID {
-			return f.OASName
-		}
+	if f := self.identityField(); f != nil {
+		return f.OASName
 	}
 	return self.spec.IDField
 }
