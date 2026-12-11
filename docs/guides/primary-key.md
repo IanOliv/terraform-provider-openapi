@@ -45,15 +45,60 @@ The separator is a convention chosen by the provider author; `:` and `/` are bot
 
 ## How the provider handles primary keys
 
-The provider resolves the primary key using the following priority:
+The provider resolves the identity of a resource in this order:
 
-1. Schema carries `x-primary-key` (single name or format string with composite fields in
-   braces): `x-primary-key: "{project}:{key}:{environment_scope}"`
-2. Schema has a field named `id`.
-3. None found; CRUD operations fail at runtime with an explicit error.
+1. The item schema carries `x-primary-key` naming one of its properties:
+   `x-primary-key: slug`.
+2. The item schema has a property named `id`.
+3. None found. The resource is still registered, as it always was: create works, but read,
+   update, delete and import fail with a missing-ID error. Declare `x-primary-key` to fix it.
 
-The `x-primary-key` format string serves two purposes: it tells the provider which fields to
-combine, and it documents the `terraform import` ID format directly in the spec.
+The item schema is the `200` JSON response of the item `GET`; when it is a `$ref`, put the
+extension on the referenced schema:
+
+```yaml
+components:
+  schemas:
+    Team:
+      type: object
+      x-primary-key: slug
+      required: [slug, name]
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        slug:
+          type: string
+        name:
+          type: string
+```
+
+The provider then:
+
+* substitutes the `slug` value for the last parameter of the item path (`/teams/{slug}/`) on
+  read, update and delete;
+* exposes `slug` as a string attribute under its normal name (an `x-tf-field-name` applies);
+* makes `slug` required, because the client chooses it, and replaces the team when it changes,
+  because update requests never carry the identity;
+* keeps `id` as an ordinary computed integer attribute.
+
+```hcl
+resource "openapi_team" "core" {
+  slug = "core"
+  name = "Core"
+}
+```
+
+```shell
+terraform import openapi_team.core core
+```
+
+A read-only identity, such as a serial the server assigns, is computed and stable across plans,
+exactly like `id`. The property must be a `string` or an `integer`; anything else, a missing
+property or a non-string value stops the provider at startup with a message naming the resource.
+
+Composite keys written as format strings, such as `"{project}:{key}"`, are not supported yet and
+are rejected at startup.
 
 
 ## Why composite keys are rare in DRF APIs
@@ -82,7 +127,7 @@ The value is converted transparently when reading from or writing to the API.
 Unlike resources, data sources do not support `terraform import` and no such conversion is needed.
 
 
-## Open questions
+## Decision record
 
-The implementation of `x-primary-key` is not yet scheduled. See
-[ADR 0008](../architecture/decisions/0008-primary-key-design.md) for the decision record.
+See [ADR 0008](../architecture/decisions/0008-primary-key-design.md) and the
+[`x-primary-key` reference](../architecture/extensions/implemented/x-primary-key.md).

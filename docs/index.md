@@ -248,9 +248,10 @@ for the full specification.
 | `x-tf-exclude` | resource | Hides a resource: no resource, data source or catalog entry |
 | `x-tf-name` | resource | Replaces the path-derived resource name |
 | `x-tf-field-name` | field | Replaces the snake_case attribute name |
+| `x-primary-key` | schema | Names the property identifying the resource; see [primary-key.md](guides/primary-key.md) |
 
 Full extension documentation, naming rationale, and the planned roadmap extensions
-(`x-primary-key`, `x-tf-status`, …) are in
+(`x-tf-status`, …) are in
 [architecture/extensions/index.md](architecture/extensions/index.md).
 
 `uniqueItems: true` on an array (standard OAS keyword, no extension needed) adds a

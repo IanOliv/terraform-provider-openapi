@@ -27,6 +27,8 @@ Rules, each enforced at startup:
 
 * The identifier is found by its OAS name. At the top level the `id` property cannot be renamed,
   no other property can be renamed to `id`, and `timeouts` is reserved for the timeouts block.
+  When the item schema declares [`x-primary-key`](x-primary-key.md), the two `id` rules do not
+  apply and the identity property can be renamed.
 * At the top level the value cannot be a Terraform meta-argument: `connection`, `count`,
   `depends_on`, `for_each`, `lifecycle`, `provider` or `provisioner`.
 * On an array `items` schema the extension is an error: set it on the array property instead.

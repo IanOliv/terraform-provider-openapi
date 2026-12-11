@@ -21,6 +21,13 @@
   keeps the OAS property name), in both modes; see
   [docs/guides/discovery-controls.md](docs/guides/discovery-controls.md) and
   [ADR 0013](docs/architecture/decisions/0013-discovery-controls.md)
+* Add `x-primary-key` on the item schema to name the property that identifies a resource
+  (single field, `string` or `integer`); it is used in the item path for read, update and delete
+  and by `terraform import`, keeps its `x-tf-field-name`, and is required and replace-on-change
+  when the client sets it. A property named `id` that is not the key becomes an ordinary
+  attribute. Resources without the extension still use `id`; see
+  [docs/guides/primary-key.md](docs/guides/primary-key.md) and
+  [ADR 0008](docs/architecture/decisions/0008-primary-key-design.md)
 
 ### Fix and enhancements
 
@@ -38,6 +45,8 @@
   sessions) instead of silently routing every resource to the last configured endpoint
 * Return an error diagnostic instead of panicking when a CRUD or import operation runs without
   a configured API client
+* Fail at startup with an explicit message when `x-primary-key` is not a string, names no
+  property, or names a property that is not a `string` or `integer`
 * Fix the log-level environment variable names in the provider schema descriptions
   (`OPENAPI_OK_LOG_LEVEL`, `OPENAPI_KO_LOG_LEVEL`)
 * Add acceptance tests against in-process `httptest` mock APIs for manifest mode and single-spec
