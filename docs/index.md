@@ -138,6 +138,9 @@ paired with an **item path** (`/vlans/{id}/`) becomes `resource "openapi_vlan"` 
 request body determines which fields are writable.
 
 * Multi-segment paths (`/linux-vm/instances/{id}/`) become `openapi_linux_vm_instance`.
+* Nested paths (`/projects/{project}/variables/` + `/{key}/`) become
+  `openapi_project_variable`, with a required `project` attribute; see
+  [nested-resources.md](guides/nested-resources.md).
 * A common path prefix shared by all paths (e.g. `/api/v1/`) is stripped before naming.
 * Resources without a GET `/{id}/` 200 response are silently skipped.
 * A `put` or `patch` on the item path enables Update; without either, any field change forces
@@ -248,7 +251,7 @@ for the full specification.
 | `x-tf-exclude` | resource | Hides a resource: no resource, data source or catalog entry |
 | `x-tf-name` | resource | Replaces the path-derived resource name |
 | `x-tf-field-name` | field | Replaces the snake_case attribute name |
-| `x-primary-key` | schema | Names the property identifying the resource; see [primary-key.md](guides/primary-key.md) |
+| `x-primary-key` | schema | Names the property identifying the resource, or the composite import ID format of a nested resource; see [primary-key.md](guides/primary-key.md) |
 
 Full extension documentation, naming rationale, and the planned roadmap extensions
 (`x-tf-status`, …) are in

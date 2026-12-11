@@ -28,7 +28,8 @@ it falls back to a field named `id` automatically.
 Some APIs have no primary key. The resource's identity is the combination of multiple fields.
 
 The canonical example is a GitLab project variable, whose identity is
-`(project, key, environment_scope)`. There is no generated `id`; the API addresses the resource as:
+`(project, key, environment_scope)`. There is no generated `id`; the API addresses the resource as
+(this provider supports the path part, not the query part):
 
 ```
 GET /api/projects/{project}/variables/{key}?filter[environment_scope]={scope}
@@ -97,8 +98,26 @@ A read-only identity, such as a serial the server assigns, is computed and stabl
 exactly like `id`. The property must be a `string` or an `integer`; anything else, a missing
 property or a non-string value stops the provider at startup with a message naming the resource.
 
-Composite keys written as format strings, such as `"{project}:{key}"`, are not supported yet and
-are rejected at startup.
+### Composite keys with a format string
+
+For a [nested resource](nested-resources.md), `x-primary-key` may be a format string whose
+placeholders are the parent path parameters plus one property, the identity:
+
+```yaml
+Variable:
+  type: object
+  x-primary-key: "{project}:{key}"
+```
+
+* Every parent path parameter appears exactly once; exactly one placeholder is not a parent, and
+  it names the identity property (`key`).
+* The format starts and ends with a placeholder; the text between two placeholders is not empty.
+* It defines the `terraform import` ID: `terraform import openapi_project_variable.v '12:MY_VAR'`.
+  Without it, a nested resource is imported as its parent values and identity joined by `/`.
+* On a flat resource, `"{slug}"` means the same as `slug`; more placeholders are an error.
+
+Values in a composite key come from path parameters only. Keys carried in query parameters, such
+as GitLab's `environment_scope`, are not supported.
 
 
 ## Why composite keys are rare in DRF APIs
@@ -129,5 +148,6 @@ Unlike resources, data sources do not support `terraform import` and no such con
 
 ## Decision record
 
-See [ADR 0008](../architecture/decisions/0008-primary-key-design.md) and the
+See [ADR 0008](../architecture/decisions/0008-primary-key-design.md),
+[ADR 0014](../architecture/decisions/0014-nested-resources-and-composite-identity.md) and the
 [`x-primary-key` reference](../architecture/extensions/implemented/x-primary-key.md).

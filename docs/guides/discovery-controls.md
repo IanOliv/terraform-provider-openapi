@@ -9,7 +9,9 @@ Three extensions let a spec author adjust what discovery produces without changi
 | [`x-tf-field-name: <name>`](../architecture/extensions/implemented/x-tf-field-name.md) | a property schema, at any depth | Replaces the snake_case attribute name; the API still sees the OAS name |
 
 Only the collection path (`/cdns/`) and the item path (`/cdns/{id}/`) of a resource count; an
-extension on a deeper path such as `/cdns/{id}/purge/` never affects the resource.
+extension on a deeper path such as `/cdns/{id}/purge/` never affects the resource. A
+[nested resource](nested-resources.md) has its own collection and item paths
+(`/cdns/{cdn}/rules/`, `/cdns/{cdn}/rules/{id}/`), where the extensions work the same way.
 `x-tf-field-name` must be written inline on the property, not on a schema reached by `$ref`.
 
 Names match `^[a-z][a-z0-9_]*$`. Every invalid value, conflicting `x-tf-name`, type name

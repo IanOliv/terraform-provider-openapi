@@ -24,7 +24,7 @@ In summary, extensions fall into two categories:
 
 | Behavior | Extension | Scope | Status | dikhan equivalent | Prior art / equivalents |
 |---|---|---|---|---|---|
-| Primary key (single field) | [`x-primary-key`](implemented/x-primary-key.md) | schema | implemented | `x-terraform-id` | Django `primary_key=True` · database PRIMARY KEY |
+| Primary key (single field, or composite import format of a nested resource) | [`x-primary-key`](implemented/x-primary-key.md) | schema | implemented | `x-terraform-id` | Django `primary_key=True` · database PRIMARY KEY |
 | Field holding async operation status | [`x-tf-status`](undecided/x-tf-status.md) | schema | undecided | `x-terraform-field-status` + 3 companions | Azure `x-ms-long-running-operation` |
 | Exclude resource from the provider | [`x-tf-exclude`](implemented/x-tf-exclude.md) | resource | implemented | `x-terraform-exclude-resource` | HashiCorp codegen `ignores` config |
 | Override resource type name in Terraform | [`x-tf-name`](implemented/x-tf-name.md) | resource | implemented | `x-terraform-resource-name` | Speakeasy `x-speakeasy-name-override` |

@@ -16,8 +16,10 @@ names as unsupported. Use it for internal admin endpoints, action endpoints or a
 exists in the spec but must not be managed by Terraform.
 
 * `true` on the collection or item path item, or on any of their operations, excludes the
-  resource. Deeper paths such as `/api/v1/secrets/{id}/rotate/` are not resources yet; the
-  extension on them excludes nothing, and in particular not the parent resource.
+  resource. A deeper path such as `/api/v1/secrets/{id}/rotate/` is not a resource; the
+  extension on it excludes nothing, and in particular not the parent resource. A
+  [nested resource](../../../guides/nested-resources.md) is excluded the same way, from its own
+  collection or item path.
 * `false` is accepted and changes nothing.
 * Any other value, including the quoted string `"true"`, a number or a mapping, stops the
   provider at startup. Values are checked on every path, including deeper paths and paths that

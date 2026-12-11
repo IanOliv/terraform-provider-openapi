@@ -4,8 +4,10 @@
 ## Properties
 
 * **Scope**: schema, the item schema of a resource
-* **Value**: string naming a top-level property of the item schema, e.g. `"slug"`
-* **Decision**: [ADR 0008](../../decisions/0008-primary-key-design.md)
+* **Value**: string naming a top-level property of the item schema, e.g. `"slug"`, or a format
+  string for a nested resource, e.g. `"{project}:{key}"`
+* **Decision**: [ADR 0008](../../decisions/0008-primary-key-design.md),
+  [ADR 0014](../../decisions/0014-nested-resources-and-composite-identity.md)
 
 
 ## Description
@@ -22,7 +24,10 @@ Rules, each enforced at startup with a message naming the resource and its item 
 * The value is a YAML string naming a property by its OAS name, not its Terraform attribute name.
 * The property has type `string` or `integer`. `number`, `boolean`, `object`, `array` and untyped
   properties are rejected.
-* Format strings with `{placeholders}` are not supported yet; they are rejected.
+* A format string lists every parent path parameter of a nested resource exactly once and
+  exactly one other placeholder, which names the identity property. It starts and ends with a
+  placeholder, and the text between two placeholders is not empty. On a flat resource only
+  `"{property}"` is accepted, meaning the same as `property`.
 
 Behaviour:
 
@@ -34,8 +39,12 @@ Behaviour:
   it. An integer identity is sent as a JSON integer.
 * A property named `id` that is not the identity is an ordinary attribute. With the extension set,
   `id` may be renamed and another property may take the name `id`.
+* A format string is also the `terraform import` ID format: `"{project}:{key}"` imports with
+  `12:MY_VAR`. Each separator is matched at its first occurrence; every value must be non-empty
+  and free of `/`. Without a format, a nested resource is imported as `<parents>/<identity>`.
 
-See [primary-key.md](../../../guides/primary-key.md) for a walkthrough.
+See [primary-key.md](../../../guides/primary-key.md) and
+[nested-resources.md](../../../guides/nested-resources.md) for walkthroughs.
 
 
 ## Example
@@ -76,6 +85,21 @@ resource "openapi_team" "core" {
 
 ```shell
 terraform import openapi_team.core core
+```
+
+Composite import ID of a nested resource:
+
+```yaml
+Variable:                        # item schema of /projects/{project}/variables/{key}/
+  type: object
+  x-primary-key: "{project}:{key}"
+  properties:
+    key: {type: string}
+    value: {type: string}
+```
+
+```shell
+terraform import openapi_project_variable.v '12:MY_VAR'
 ```
 
 

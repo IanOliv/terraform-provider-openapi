@@ -28,6 +28,18 @@
   attribute. Resources without the extension still use `id`; see
   [docs/guides/primary-key.md](docs/guides/primary-key.md) and
   [ADR 0008](docs/architecture/decisions/0008-primary-key-design.md)
+* Add nested resources: a collection path and an item path below parent path parameters, at any
+  depth (`/projects/{project}/variables/` + `/{key}/`), become `<prefix>_project_variable` and
+  `<prefix>_project_variables`. Parents are required, replace-on-change attributes (an item
+  property of the same name, or a synthetic attribute never sent to the API); nested data
+  sources take them as arguments; import uses `<parents>/<identity>` or the format of a braces
+  `x-primary-key` such as `"{project}:{key}"`. See
+  [docs/guides/nested-resources.md](docs/guides/nested-resources.md) and
+  [ADR 0014](docs/architecture/decisions/0014-nested-resources-and-composite-identity.md).
+  **Behaviour change:** nested paths that were ignored before now become resources and data
+  sources, which adds types to existing providers; a spec whose nested paths collide with an
+  existing name or break the rules of ADR 0014 now fails at startup until it uses
+  `x-tf-exclude`, `x-tf-name` or is fixed
 
 ### Fix and enhancements
 
@@ -47,6 +59,11 @@
   a configured API client
 * Fail at startup with an explicit message when `x-primary-key` is not a string, names no
   property, or names a property that is not a `string` or `integer`
+* Escape path parameter values in every request path, and refuse an empty value or one
+  containing `/` before the request, naming the parameter; such a value was sent raw before
+* Never strip a path parameter as part of the common path prefix: a spec whose paths all started
+  with e.g. `/projects/{project}/` sent `{project}` literally; those paths now form nested
+  resources
 * Fix the log-level environment variable names in the provider schema descriptions
   (`OPENAPI_OK_LOG_LEVEL`, `OPENAPI_KO_LOG_LEVEL`)
 * Add acceptance tests against in-process `httptest` mock APIs for manifest mode and single-spec
