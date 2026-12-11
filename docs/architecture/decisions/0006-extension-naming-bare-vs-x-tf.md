@@ -35,7 +35,7 @@ semantics (must be renamed).
   risk: `x-immutable`, `x-sensitive`, `x-computed`, `x-ignore-order`, `x-primary-key`,
   `x-timeout`.
 * **`x-tf-` prefix** for Terraform-specific mechanics: `x-tf-exclude`, `x-tf-status`,
-  `x-tf-name`, `x-tf-field-name`.
+  `x-tf-name`, `x-tf-field-name`, `x-tf-on-change` (added by ADR 0016).
 
 
 ## Consequences

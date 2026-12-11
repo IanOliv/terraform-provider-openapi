@@ -245,6 +245,7 @@ debug tips.
 | `x-computed: true` | `Computed: true`; plan shows `(known after apply)` on every write |
 | `x-unordered: true` | API may return items in any order; combined with `uniqueItems` drives Set vs sorted-List (see [x-unordered.md](architecture/extensions/implemented/x-unordered.md)) |
 | `x-immutable: true` | Stable after creation: prior value preserved in plan, changing forces replace |
+| `x-immutable: true` + `x-tf-on-change: error` | Changing it fails the plan instead; replacement only with `terraform apply -replace` |
 | `x-sensitive: true` | Value redacted in plan and state |
 | `x-sensitive: false` | Opt out of auto-sensitive detection (e.g. `num_tokens` contains `token` but is not a secret) |
 | name contains `password`, `secret`, `token`, `api_key`, … | Auto-marked sensitive unless `x-sensitive: false` |
@@ -288,6 +289,7 @@ for the full specification.
 | `x-computed` | field | Server sets or updates this field independently of user input |
 | `x-unordered` | field | API may return items in any order; combined with `uniqueItems` drives Set vs sorted-List |
 | `x-immutable` | field | Stable after creation: prior value kept in plan, change forces replace |
+| `x-tf-on-change` | field | `error` on an `x-immutable` field: a change fails the plan instead of replacing; see [x-tf-on-change.md](architecture/extensions/implemented/x-tf-on-change.md) |
 | `x-sensitive` | field | Field value is redacted in plan and state |
 | `x-timeout` | operation | Default timeout for the corresponding Terraform action (list/create/read/update/delete) |
 | `x-tf-exclude` | resource | Hides a resource: no resource, data source or catalog entry |

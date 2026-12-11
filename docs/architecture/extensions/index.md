@@ -14,7 +14,8 @@ In summary, extensions fall into two categories:
   convergence (ReDoc, open OAS issues, or no prior conflicting usage) and are meaningful to any
   consumer of the spec, not just Terraform.
 
-* **`x-tf-` prefix** (`x-tf-exclude`, `x-tf-name`, `x-tf-field-name`, `x-tf-status`): semantics that are specific to how this
+* **`x-tf-` prefix** (`x-tf-exclude`, `x-tf-name`, `x-tf-field-name`, `x-tf-on-change`,
+  `x-tf-status`): semantics that are specific to how this
   provider maps the API to Terraform's resource model. Another tool reading the same spec would
   have no use for these extensions. Dikhan's `x-terraform-*` spellings are not accepted as
   aliases.
@@ -32,6 +33,7 @@ In summary, extensions fall into two categories:
 | Recommended default timeout per resource action | [`x-timeout`](implemented/x-timeout.md) | operation | implemented | — | — |
 | Optional field whose default is set by the server | [`x-computed`](implemented/x-computed.md) | field | implemented | `x-terraform-computed` | — |
 | Field cannot be changed after creation | [`x-immutable`](implemented/x-immutable.md) | field | implemented | `x-terraform-immutable`, `x-terraform-force-new` | 640+ usages · ReDoc · OAS [#2720] · Azure `x-ms-mutability: ["create"]` |
+| Reject a change of an immutable field instead of replacing the resource | [`x-tf-on-change`](implemented/x-tf-on-change.md) | field | implemented | `x-terraform-immutable` (vs `x-terraform-force-new`) | — |
 | Array field where ordering is insignificant | [`x-unordered`](implemented/x-unordered.md) | field | implemented | `x-terraform-ignore-order` | — |
 | Array field whose elements must be distinct (standard OAS keyword, not an extension) | `uniqueItems: true`, see [`x-unordered`](implemented/x-unordered.md) | field | implemented | — | OAS3 / JSON Schema |
 | Field value is redacted in plan and state | [`x-sensitive`](implemented/x-sensitive.md) | field | implemented | `x-terraform-sensitive` | No prior art found; name heuristics widely used instead |

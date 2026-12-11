@@ -60,6 +60,12 @@
 * Send `User-Agent: terraform-provider-openapi/<version>` on every request
 * Reject `x-terraform-refresh-token-url`, OAuth2 and OpenID Connect flows: tokens are obtained
   outside the provider and passed through `token` or `credentials` (ADR 0015)
+* Add `x-tf-on-change` on `x-immutable` properties: `replace` (default) keeps planning a
+  replacement, `error` makes a change a plan error naming the attribute, with no request; the
+  replacement must then be requested with `terraform apply -replace`. Checked again before the
+  update request when the value is unknown at plan time; works at nested depth. See
+  [x-tf-on-change.md](docs/architecture/extensions/implemented/x-tf-on-change.md) and
+  [ADR 0016](docs/architecture/decisions/0016-reject-on-update-policy.md)
 
 ### Fix and enhancements
 
