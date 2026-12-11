@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
+	"github.com/hashicorp/terraform-plugin-log/tflogtest"
 )
 
 const (
@@ -568,19 +570,125 @@ func TestClientError_BodyTruncated(t *testing.T) {
 }
 
 func TestErrorBody(t *testing.T) {
-	if got := errorBody([]byte("  plain text  ")); got != "plain text" {
+	if got := errorBody([]byte("  plain text  "), ""); got != "plain text" {
 		t.Errorf("got %q", got)
 	}
-	if got := errorBody([]byte(`{"secret":"s","a":1}`)); got != `{"a":1,"secret":"<REDACTED>"}` {
+	if got := errorBody([]byte(`{"secret":"s","a":1}`), ""); got != `{"a":1,"secret":"<REDACTED>"}` {
 		t.Errorf("got %q", got)
 	}
 	// A multi-byte rune straddling the limit is never split.
 	text := strings.Repeat("a", maxErrorBodyBytes-1) + "é" + "tail"
-	got := errorBody([]byte(text))
+	got := errorBody([]byte(text), "")
 	if !utf8.ValidString(got) {
 		t.Error("truncated body is not valid UTF-8")
 	}
 	if !strings.HasPrefix(got, strings.Repeat("a", maxErrorBodyBytes-1)+" ... (truncated)") {
 		t.Errorf("unexpected truncation: %q", got[maxErrorBodyBytes-5:])
 	}
+}
+
+// --- review hardening ----------------------------------------------------------------------------
+
+func TestResourceImportState_NilClient(t *testing.T) {
+	p := newTestProvider(t, map[string]string{"OPENAPI_SPEC": fixture("legacy.yaml")})
+	r := findResource(t, p, "openapi_widget")
+	var resp resource.ImportStateResponse
+	r.ImportState(t.Context(), resource.ImportStateRequest{ID: "1"}, &resp)
+	if !strings.Contains(diagText(resp.Diagnostics), "Unconfigured API Client") {
+		t.Errorf("expected unconfigured client error, got %s", diagText(resp.Diagnostics))
+	}
+}
+
+func TestRedactSensitiveKeys_NormalisedAndNested(t *testing.T) {
+	body := []byte(`{
+		"Password": "p1",
+		"API-Key": "k1",
+		"X_Api_Key": "k2",
+		"refresh-token": "r1",
+		"headers": {"Authorization": "Bearer abc", "Set-Cookie": "sid=1", "Accept": "json"},
+		"Credentials": {"user": "u", "pass": "nested-secret"},
+		"items": [{"Bearer": "b1"}, {"name": "keep"}]
+	}`)
+	got := errorBody(body, "")
+	assertNoSecrets(t, got, "p1", "k1", "k2", "r1", "Bearer abc", "sid=1", "nested-secret", "b1")
+	for _, want := range []string{`"Accept":"json"`, `"name":"keep"`, `"Credentials":"<REDACTED>"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q does not contain %q", got, want)
+		}
+	}
+	logged := string(redactJSON(body, ""))
+	assertNoSecrets(t, logged, "p1", "k1", "Bearer abc", "nested-secret")
+}
+
+func TestErrorBody_ScrubsOwnTokenFromAnyBody(t *testing.T) {
+	const token = "tok-abc-123"
+	cases := []string{
+		"unauthorized: token tok-abc-123 is invalid",
+		`{"detail": "bad token tok-abc-123", "echo": ["tok-abc-123"]}`,
+		strings.Repeat("x", 5000) + token,
+	}
+	for _, body := range cases {
+		got := errorBody([]byte(body), token)
+		assertNoSecrets(t, got, token)
+		if len(body) < maxErrorBodyBytes && !strings.Contains(got, "[REDACTED]") {
+			t.Errorf("token not replaced in %q", got)
+		}
+	}
+	if got := string(redactJSON([]byte("echo "+token), token)); strings.Contains(got, token) {
+		t.Errorf("log redaction leaks the token: %q", got)
+	}
+	if got := errorBody([]byte("no token here"), ""); got != "no token here" {
+		t.Errorf("empty token must not alter the body, got %q", got)
+	}
+}
+
+func TestClientError_NonJSONBodyEchoingToken(t *testing.T) {
+	const token = "s3cr3t-bearer"
+	api := newMockAPI(t, http.StatusUnauthorized, "invalid credentials Bearer "+token)
+	client, err := NewClient(api.srv.URL, token, false, "", "")
+	if err != nil {
+		t.Fatalf("NewClient: %v", err)
+	}
+	_, err = client.Create(t.Context(), "/api/v1/vms/", map[string]any{})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	assertNoSecrets(t, err.Error(), token)
+	if !strings.Contains(err.Error(), "[REDACTED]") {
+		t.Errorf("unexpected error %q", err.Error())
+	}
+}
+
+func TestConfigure_LogsRedactedURL(t *testing.T) {
+	p := newTestProvider(t, map[string]string{
+		"OPENAPI_MANIFEST":      fixture("manifest_one.yaml"),
+		"OPENAPI_COMPUTE_URL":   "https://user:pw-secret@compute.invalid/v1?sig=query-secret#frag-secret",
+		"OPENAPI_COMPUTE_TOKEN": computeToken,
+	})
+	var buf bytes.Buffer
+	ctx := tflogtest.RootLogger(t.Context(), &buf)
+
+	var schemaResp provider.SchemaResponse
+	p.Schema(ctx, provider.SchemaRequest{}, &schemaResp)
+	objType, ok := schemaResp.Schema.Type().TerraformType(ctx).(tftypes.Object)
+	if !ok {
+		t.Fatal("provider schema is not an object")
+	}
+	values := map[string]tftypes.Value{}
+	for name, typ := range objType.AttributeTypes {
+		values[name] = tftypes.NewValue(typ, nil)
+	}
+	var resp provider.ConfigureResponse
+	p.Configure(ctx, provider.ConfigureRequest{Config: tfsdk.Config{
+		Schema: schemaResp.Schema,
+		Raw:    tftypes.NewValue(objType, values),
+	}}, &resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("Configure: %s", diagText(resp.Diagnostics))
+	}
+	logs := buf.String()
+	if !strings.Contains(logs, "https://compute.invalid/v1") {
+		t.Errorf("log does not contain the redacted URL: %s", logs)
+	}
+	assertNoSecrets(t, logs, "pw-secret", "query-secret", "frag-secret", computeToken)
 }

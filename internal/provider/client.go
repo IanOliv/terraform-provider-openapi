@@ -210,7 +210,7 @@ func (self *Client) handle(
 		return err
 	}
 	if !codeIn(resp.StatusCode(), expected) {
-		err = fmt.Errorf("HTTP %d: %s", resp.StatusCode(), errorBody(resp.Body()))
+		err = fmt.Errorf("HTTP %d: %s", resp.StatusCode(), errorBody(resp.Body(), self.token))
 	}
 	level := self.okLevel
 	if err != nil {
@@ -224,10 +224,11 @@ func (self *Client) handle(
 // Terraform diagnostic.
 const maxErrorBodyBytes = 4096
 
-// errorBody returns the response body for an error message: sensitive JSON keys are redacted with
-// the same key-based rules as the logs (redactSensitiveKeys), JSON is compacted, and the text is
-// truncated to maxErrorBodyBytes.
-func errorBody(body []byte) string {
+// errorBody returns the response body for an error message. The client's own token is scrubbed
+// from any body, sensitive JSON keys are redacted with the same rules as the logs, JSON is
+// compacted, and the text is truncated to maxErrorBodyBytes.
+func errorBody(body []byte, token string) string {
+	body = scrubToken(body, token)
 	text := string(body)
 	var data any
 	if json.Unmarshal(body, &data) == nil {
@@ -235,7 +236,7 @@ func errorBody(body []byte) string {
 		enc := json.NewEncoder(&buf)
 		enc.SetEscapeHTML(false)
 		if enc.Encode(redactSensitiveKeys(data)) == nil {
-			text = buf.String()
+			text = string(scrubToken(buf.Bytes(), token))
 		}
 	}
 	text = strings.TrimSpace(text)
@@ -263,8 +264,8 @@ func (self *Client) logCall(ctx context.Context, level string, resp *resty.Respo
 	if reqErr != nil {
 		requestBody = []byte("<body>")
 	}
-	requestBody = redactJSON(requestBody)
-	responseBody := redactJSON(resp.Body())
+	requestBody = redactJSON(requestBody, self.token)
+	responseBody := redactJSON(resp.Body(), self.token)
 
 	errStr := "<nil>"
 	if err != nil {

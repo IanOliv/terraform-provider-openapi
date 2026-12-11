@@ -1,6 +1,10 @@
 package provider
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+)
 
 // codeIn reports whether code is in the codes slice.
 func codeIn(code int, codes []int) bool {
@@ -12,37 +16,55 @@ func codeIn(code int, codes []int) bool {
 	return false
 }
 
-// sensitiveJSONKeys lists JSON field names whose values must be redacted in logs.
-// Copied from aria provider internal/provider/utils_client_core.go, extended with
-// common secret field names from the spec package's sensitiveKeywords list.
+// sensitiveJSONKeys lists normalised JSON field names (see normaliseKey) whose values must be
+// redacted in logs and error messages. Based on the aria provider list in
+// internal/provider/utils_client_core.go, extended with common secret and header names.
 var sensitiveJSONKeys = map[string]bool{
-	"password":          true,
-	"passwd":            true,
-	"secret":            true,
-	"client_secret":     true,
-	"clientSecret":      true,
-	"private_key":       true,
-	"privateKey":        true,
-	"api_key":           true,
-	"apiKey":            true,
-	"token":             true,
-	"access_token":      true,
-	"accessToken":       true,
-	"refreshToken":      true,
-	"credential":        true,
-	"credentials":       true,
-	"systemCredentials": true,
-	"passphrase":        true,
+	"password":           true,
+	"passwd":             true,
+	"secret":             true,
+	"clientsecret":       true,
+	"privatekey":         true,
+	"apikey":             true,
+	"xapikey":            true,
+	"apitoken":           true,
+	"token":              true,
+	"accesstoken":        true,
+	"refreshtoken":       true,
+	"bearer":             true,
+	"authorization":      true,
+	"proxyauthorization": true,
+	"cookie":             true,
+	"setcookie":          true,
+	"credential":         true,
+	"credentials":        true,
+	"systemcredentials":  true,
+	"passphrase":         true,
 }
 
-// redactSensitiveKeys walks a JSON structure and replaces sensitive values with "<REDACTED>".
-// Copied verbatim from aria provider internal/provider/utils_client_core.go redactSensitiveKeys().
+// redactedValue replaces every sensitive value.
+const redactedValue = "<REDACTED>"
+
+// normaliseKey lower-cases a JSON key and strips '_' and '-' so that, for example, `Api-Key`,
+// `api_key` and `apiKey` all match `apikey`.
+func normaliseKey(key string) string {
+	key = strings.ToLower(key)
+	return strings.NewReplacer("_", "", "-", "").Replace(key)
+}
+
+// isSensitiveKey reports whether a JSON key names a secret.
+func isSensitiveKey(key string) bool {
+	return sensitiveJSONKeys[normaliseKey(key)]
+}
+
+// redactSensitiveKeys walks a JSON structure and replaces the value of every sensitive key with
+// "<REDACTED>". The whole value is replaced, including objects and arrays.
 func redactSensitiveKeys(data any) any {
 	switch v := data.(type) {
 	case map[string]any:
 		for key, val := range v {
-			if sensitiveJSONKeys[key] {
-				v[key] = "<REDACTED>"
+			if isSensitiveKey(key) {
+				v[key] = redactedValue
 			} else {
 				v[key] = redactSensitiveKeys(val)
 			}
@@ -58,9 +80,18 @@ func redactSensitiveKeys(data any) any {
 	}
 }
 
-// redactJSON unmarshals raw JSON, redacts sensitive keys, and re-marshals.
-// Copied verbatim from aria provider internal/provider/utils_client_core.go redactJSON().
-func redactJSON(raw []byte) []byte {
+// scrubToken replaces every literal occurrence of a non-empty token in raw with "[REDACTED]".
+func scrubToken(raw []byte, token string) []byte {
+	if token == "" {
+		return raw
+	}
+	return bytes.ReplaceAll(raw, []byte(token), []byte("[REDACTED]"))
+}
+
+// redactJSON scrubs the token, then, when raw is JSON, redacts sensitive keys and re-marshals
+// it indented. Non-JSON input is returned with only the token scrubbed.
+func redactJSON(raw []byte, token string) []byte {
+	raw = scrubToken(raw, token)
 	var data any
 	if json.Unmarshal(raw, &data) != nil {
 		return raw
@@ -70,5 +101,5 @@ func redactJSON(raw []byte) []byte {
 	if err != nil {
 		return raw
 	}
-	return result
+	return scrubToken(result, token)
 }

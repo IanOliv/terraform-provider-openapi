@@ -25,6 +25,12 @@ const ManifestVersion = "1.0"
 // ManifestHTTPTimeout bounds every HTTP(S) download of a service manifest or of a spec it lists.
 const ManifestHTTPTimeout = 30 * time.Second
 
+// MaxManifestBytes caps the size of a downloaded service manifest.
+const MaxManifestBytes = 1 << 20
+
+// MaxSpecBytes caps the size of a spec downloaded in manifest mode.
+const MaxSpecBytes = 32 << 20
+
 // manifestNameRE validates service names and non-empty service prefixes.
 var manifestNameRE = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
@@ -73,7 +79,7 @@ type rawService struct {
 // LoadManifest reads a service manifest from a local path or an HTTP(S) URL, validates it and
 // resolves every spec location against the manifest location.
 func LoadManifest(source string) (*Manifest, error) {
-	data, err := fetchSource(source, ManifestHTTPTimeout)
+	data, err := fetchSource(source, ManifestHTTPTimeout, MaxManifestBytes)
 	if err != nil {
 		return nil, fmt.Errorf("reading manifest %s: %w", RedactURL(source), err)
 	}
@@ -162,20 +168,19 @@ func validateService(name string, raw rawService, manifestSource string) (Manife
 // kept. Otherwise the location is resolved against the manifest URL, or against the directory of
 // the manifest file, never against the working directory.
 func resolveSpecLocation(manifestSource, specLocation string) (string, error) {
-	if strings.Contains(specLocation, "://") {
-		u, err := url.Parse(specLocation)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return "", fmt.Errorf(
-				"`spec` %q must be a local path or an HTTP(S) URL", RedactURL(specLocation))
-		}
-		return specLocation, nil
+	specURL, err := parseLocation(specLocation)
+	if err != nil {
+		return "", fmt.Errorf("`spec` %q: %w", RedactURL(specLocation), err)
+	}
+	if specURL != nil {
+		return specURL.String(), nil
 	}
 
-	if isHTTPURL(manifestSource) {
-		base, err := url.Parse(manifestSource)
-		if err != nil {
-			return "", fmt.Errorf("invalid manifest URL %s", RedactURL(manifestSource))
-		}
+	base, err := parseLocation(manifestSource)
+	if err != nil {
+		return "", fmt.Errorf("manifest location %s: %w", RedactURL(manifestSource), err)
+	}
+	if base != nil {
 		ref, err := url.Parse(filepath.ToSlash(specLocation))
 		if err != nil {
 			return "", fmt.Errorf("invalid relative `spec` %q", specLocation)
@@ -197,7 +202,7 @@ func resolveSpecLocation(manifestSource, specLocation string) (string, error) {
 // HTTP(S) URL. HTTP(S) downloads are bounded by ManifestHTTPTimeout and errors never contain the
 // user-info component of the URL. Legacy single-spec mode uses LoadModel instead.
 func LoadModelWithTimeout(source string) (*libopenapi.DocumentModel[v3high.Document], error) {
-	data, err := fetchSource(source, ManifestHTTPTimeout)
+	data, err := fetchSource(source, ManifestHTTPTimeout, MaxSpecBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -205,9 +210,13 @@ func LoadModelWithTimeout(source string) (*libopenapi.DocumentModel[v3high.Docum
 }
 
 // fetchSource reads raw bytes from a local path or from an HTTP(S) URL with the given timeout.
-// The returned error never contains the URL.
-func fetchSource(source string, timeout time.Duration) ([]byte, error) {
-	if !isHTTPURL(source) {
+// A download larger than maxBytes is an error. The returned error never contains the URL.
+func fetchSource(source string, timeout time.Duration, maxBytes int64) ([]byte, error) {
+	u, err := parseLocation(source)
+	if err != nil {
+		return nil, err
+	}
+	if u == nil {
 		data, err := os.ReadFile(source)
 		if err != nil {
 			var pathErr *os.PathError
@@ -219,7 +228,7 @@ func fetchSource(source string, timeout time.Duration) ([]byte, error) {
 		return data, nil
 	}
 	client := &http.Client{Timeout: timeout}
-	resp, err := client.Get(source) //nolint:gosec // The location is operator-provided configuration.
+	resp, err := client.Get(u.String()) //nolint:gosec // The location is operator-provided configuration.
 	if err != nil {
 		var urlErr *url.Error
 		if errors.As(err, &urlErr) {
@@ -234,33 +243,59 @@ func fetchSource(source string, timeout time.Duration) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("server returned %s", resp.Status)
 	}
-	data, err := io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("reading response body: %w", err)
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("download exceeds the %d byte limit", maxBytes)
 	}
 	return data, nil
 }
 
-// isHTTPURL reports whether source is an HTTP(S) URL.
-func isHTTPURL(source string) bool {
-	return strings.HasPrefix(source, "http://") || strings.HasPrefix(source, "https://")
+// parseLocation decides whether a manifest or spec location is local or remote. It returns nil
+// for a local path and the parsed URL for an HTTP(S) URL. The scheme is matched
+// case-insensitively; any other scheme, or an HTTP(S) URL without a host, is an error. A
+// location is treated as a URL only when it contains "://".
+func parseLocation(location string) (*url.URL, error) {
+	if !strings.Contains(location, "://") {
+		return nil, nil
+	}
+	u, err := url.Parse(location)
+	if err != nil {
+		return nil, errors.New("must be a local path or an HTTP(S) URL")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if (scheme != "http" && scheme != "https") || u.Host == "" {
+		return nil, errors.New("must be a local path or an HTTP(S) URL")
+	}
+	u.Scheme = scheme
+	return u, nil
 }
 
-// RedactURL returns source with the user-info component of a URL removed. Values that are not
-// URLs with user-info are returned unchanged.
+// RedactURL returns a URL without its user-info, query string and fragment, which may carry
+// credentials or signatures. Values without "://" (local paths) are returned unchanged.
 func RedactURL(source string) string {
-	if !strings.Contains(source, "://") || !strings.Contains(source, "@") {
+	if !strings.Contains(source, "://") {
 		return source
 	}
 	u, err := url.Parse(source)
 	if err != nil {
-		// Unparseable: drop everything between the scheme and the last '@' to be safe.
+		// Unparseable: drop the query, the fragment and everything between the scheme and the
+		// last '@' to be safe.
 		scheme, rest, _ := strings.Cut(source, "://")
+		if i := strings.IndexAny(rest, "?#"); i >= 0 {
+			rest = rest[:i]
+		}
 		if i := strings.LastIndex(rest, "@"); i >= 0 {
 			rest = rest[i+1:]
 		}
 		return scheme + "://" + rest
 	}
 	u.User = nil
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	u.RawFragment = ""
 	return u.String()
 }

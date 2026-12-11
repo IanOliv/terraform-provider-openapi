@@ -186,3 +186,20 @@ func TestBuildCatalog_ClashWithCatalogDataSource(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildCatalog_CrossPrefixCollision(t *testing.T) {
+	// Service "a" with resource "b_c" and service "a_b" with resource "c" both produce
+	// openapi_a_b_c.
+	_, err := buildCatalog("openapi", true, []catalogService{
+		{Name: "a", Prefix: "a", Specs: []*spec.ResourceSpec{rs("b_c", "b_cs", "")}},
+		{Name: "a_b", Prefix: "a_b", Specs: []*spec.ResourceSpec{rs("c", "cs", "")}},
+	})
+	if err == nil {
+		t.Fatal("expected collision error")
+	}
+	for _, want := range []string{`resource type "openapi_a_b_c"`, "a/b_c", "a_b/c", "`prefix`"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not contain %q", err.Error(), want)
+		}
+	}
+}

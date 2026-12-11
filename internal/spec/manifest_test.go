@@ -316,7 +316,7 @@ func TestFetchSource_Timeout(t *testing.T) {
 	defer srv.Close()
 	defer close(release)
 
-	_, err := fetchSource(srv.URL, 50*time.Millisecond)
+	_, err := fetchSource(srv.URL, 50*time.Millisecond, MaxSpecBytes)
 	if err == nil || !strings.Contains(err.Error(), "timed out") {
 		t.Fatalf("expected timeout error, got %v", err)
 	}
@@ -363,6 +363,100 @@ func TestRedactURL(t *testing.T) {
 		"./schemas/a@b.yaml":                 "./schemas/a@b.yaml",
 		"/etc/manifest.yaml":                 "/etc/manifest.yaml",
 		"http://us%er:p%zz@h.example/a":      "http://h.example/a",
+	}
+	for in, want := range cases {
+		if got := RedactURL(in); got != want {
+			t.Errorf("RedactURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// --- review hardening ----------------------------------------------------------------------------
+
+func TestFetchSource_SizeLimit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(strings.Repeat("a", 2048)))
+	}))
+	defer srv.Close()
+	if _, err := fetchSource(srv.URL, time.Second, 1024); err == nil ||
+		!strings.Contains(err.Error(), "exceeds the 1024 byte limit") {
+		t.Fatalf("expected size error, got %v", err)
+	}
+	data, err := fetchSource(srv.URL, time.Second, 2048)
+	if err != nil || len(data) != 2048 {
+		t.Fatalf("exact-limit download: %d bytes, err %v", len(data), err)
+	}
+}
+
+func TestLoadManifest_TooLarge(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("version: \"1.0\"\n# " + strings.Repeat("x", MaxManifestBytes) + "\n"))
+	}))
+	defer srv.Close()
+	_, err := LoadManifest(srv.URL + "/m.yaml")
+	if err == nil || !strings.Contains(err.Error(), "byte limit") {
+		t.Fatalf("expected size error, got %v", err)
+	}
+}
+
+func TestLimits(t *testing.T) {
+	if MaxManifestBytes != 1<<20 || MaxSpecBytes != 32<<20 {
+		t.Errorf("limits = %d, %d", MaxManifestBytes, MaxSpecBytes)
+	}
+}
+
+func TestParseLocation_CaseInsensitiveScheme(t *testing.T) {
+	for _, loc := range []string{"HTTPS://h.example/a.yaml", "Http://h.example/a.yaml", "https://h.example/a.yaml"} {
+		u, err := parseLocation(loc)
+		if err != nil || u == nil {
+			t.Errorf("parseLocation(%q) = %v, %v; want a URL", loc, u, err)
+			continue
+		}
+		if u.Scheme != "http" && u.Scheme != "https" {
+			t.Errorf("scheme = %q", u.Scheme)
+		}
+	}
+	for _, loc := range []string{"./a.yaml", "/abs/a.yaml", "a.yaml"} {
+		if u, err := parseLocation(loc); err != nil || u != nil {
+			t.Errorf("parseLocation(%q) = %v, %v; want local", loc, u, err)
+		}
+	}
+	for _, loc := range []string{"FTP://h/a", "file:///a.yaml", "HTTP:///a"} {
+		if _, err := parseLocation(loc); err == nil {
+			t.Errorf("parseLocation(%q): expected error", loc)
+		}
+	}
+}
+
+func TestUpperCaseSchemes_ResolveAndFetch(t *testing.T) {
+	srv := newManifestServer(t)
+	upper := strings.Replace(srv.URL, "http://", "HTTP://", 1)
+
+	m, err := LoadManifest(upper + "/cfg/manifest.yaml")
+	if err != nil {
+		t.Fatalf("LoadManifest: %v", err)
+	}
+	for _, s := range m.Services {
+		if !strings.HasPrefix(s.ResolvedSpec, srv.URL+"/") {
+			t.Errorf("service %q resolved to %q", s.Name, s.ResolvedSpec)
+		}
+	}
+	got, err := resolveSpecLocation("/srv/m.yaml", "Https://h.example/a.yaml")
+	if err != nil || got != "https://h.example/a.yaml" {
+		t.Errorf("resolveSpecLocation = %q, %v", got, err)
+	}
+	if _, err := LoadModelWithTimeout(upper + "/cfg/schemas/compute.yaml"); err != nil {
+		t.Errorf("LoadModelWithTimeout with an upper-case scheme: %v", err)
+	}
+}
+
+func TestRedactURL_DropsQueryAndFragment(t *testing.T) {
+	cases := map[string]string{
+		"https://h.example/a.yaml?X-Amz-Signature=abc&sig=def": "https://h.example/a.yaml",
+		"https://u:p@h.example/a.yaml?token=abc#frag":          "https://h.example/a.yaml",
+		"https://h.example/a.yaml#section":                     "https://h.example/a.yaml",
+		"https://h.example/a.yaml?":                            "https://h.example/a.yaml",
+		"http://us%er:p%zz@h.example/a?sig=1":                  "http://h.example/a",
 	}
 	for in, want := range cases {
 		if got := RedactURL(in); got != want {

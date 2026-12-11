@@ -296,12 +296,16 @@ func (self *DynamicResource) Delete(
 	}
 }
 
-// ImportState passes the import ID directly to the ID field, then Read fetches the rest.
+// ImportState passes the import ID directly to the ID field, then Read fetches the rest. It
+// refuses to import through a provider configuration that supplied no client.
 func (self *DynamicResource) ImportState(
 	ctx context.Context,
 	req resource.ImportStateRequest,
 	resp *resource.ImportStateResponse,
 ) {
+	if !clientConfigured(self.client, self.typeName, &resp.Diagnostics) {
+		return
+	}
 	resource.ImportStatePassthroughID(ctx, path.Root(self.spec.IDField), req, resp)
 }
 
