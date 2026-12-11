@@ -1,6 +1,6 @@
 ---
 name: go-implementer
-description: Implements one scoped Go change with tests in this provider (issue #5 multi-spec work). Use when the task has a clear boundary such as "add manifest loader in internal/spec" or "bind provider alias to a service". Give it the exact scope, the ADR section to follow and the files it may touch.
+description: Implements one scoped Go change with tests in this provider (issue 5 multi-spec work). Use when the task has a clear boundary such as "add manifest loader in internal/spec" or "bind provider alias to a service". Give it the exact scope, the ADR section to follow and the files it may touch.
 tools: Read, Edit, Write, MultiEdit, Grep, Glob, Bash
 model: inherit
 ---

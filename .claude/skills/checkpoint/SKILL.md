@@ -1,6 +1,6 @@
 ---
 name: checkpoint
-description: Close an issue #5 checkpoint (CP-03 to CP-07) with evidence, a drafted issue comment and a ticked checkbox. Use when a checkpoint's work is finished or when asked for checkpoint status. Posting to GitHub happens only after the owner confirms.
+description: Close an issue 5 checkpoint (CP-03 to CP-07) with evidence, a drafted issue comment and a ticked checkbox. Use when a checkpoint's work is finished or when asked for checkpoint status. Posting to GitHub happens only after the owner confirms.
 ---
 
 # Checkpoint protocol (issue #5)

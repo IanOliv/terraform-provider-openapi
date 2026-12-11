@@ -1,6 +1,6 @@
 ---
 name: provider-reviewer
-description: Reviews a diff against the issue #5 invariants (service isolation, fail-closed routing, determinism, legacy compatibility). Use before committing a CP-05/CP-06 change or opening the PR. Read-only; returns ranked findings.
+description: Reviews a diff against the issue 5 invariants (service isolation, fail-closed routing, determinism, legacy compatibility). Use before committing a CP-05/CP-06 change or opening the PR. Read-only; returns ranked findings.
 tools: Read, Grep, Glob, Bash
 model: inherit
 ---

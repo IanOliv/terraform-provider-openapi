@@ -52,7 +52,7 @@ own URL, credentials and client. The issue and its comments are the source of tr
 Checkpoints:
 - [x] CP-01 Fork baseline
 - [x] CP-02 Architecture approach selected (approach C)
-- [ ] CP-03 Reverse-engineer the existing Go implementation
+- [x] CP-03 Reverse-engineer the existing Go implementation
 - [ ] CP-04 ADR and detailed technical design
 - [ ] CP-05 Multi-spec implementation
 - [ ] CP-06 Acceptance tests and compatibility validation
