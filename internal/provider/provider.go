@@ -466,7 +466,11 @@ func loadLegacyCatalog(prefix, source string) (*catalog, error) {
 	if err != nil {
 		return nil, fmt.Errorf("unable to load spec from %s: %s", spec.RedactURL(source), err)
 	}
-	return buildLegacyCatalog(prefix, spec.DiscoverResources(model))
+	specs, err := spec.DiscoverResources(model)
+	if err != nil {
+		return nil, discoveryError("", err)
+	}
+	return buildLegacyCatalog(prefix, specs)
 }
 
 // loadManifestCatalog loads the service manifest and every spec it lists, in service name order.
@@ -482,13 +486,31 @@ func loadManifestCatalog(prefix, source string) (*catalog, error) {
 			return nil, fmt.Errorf("unable to load spec for service %q from %s: %w",
 				svc.Name, spec.RedactURL(svc.ResolvedSpec), err)
 		}
+		specs, err := spec.DiscoverResources(model)
+		if err != nil {
+			return nil, discoveryError(svc.Name, err)
+		}
 		services = append(services, catalogService{
 			Name:   svc.Name,
 			Prefix: svc.Prefix,
-			Specs:  spec.DiscoverResources(model),
+			Specs:  specs,
 		})
 	}
 	return buildCatalog(prefix, true, services)
+}
+
+// discoveryError labels a discovery error with its owning service: resources appear as
+// service/resource in manifest mode and as the bare resource name in legacy mode, as in every
+// other startup error.
+func discoveryError(service string, err error) error {
+	var de *spec.DiscoveryError
+	if errors.As(err, &de) {
+		return errors.New("invalid OpenAPI spec: " + de.Labelled(service))
+	}
+	if service != "" {
+		return fmt.Errorf("invalid OpenAPI spec of service %q: %w", service, err)
+	}
+	return fmt.Errorf("invalid OpenAPI spec: %w", err)
 }
 
 // validateCatalog runs the startup checks on every entry: x-timeout values must be positive

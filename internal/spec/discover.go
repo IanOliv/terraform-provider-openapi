@@ -22,9 +22,14 @@ type resourceGroup struct {
 // DiscoverResources walks the OAS3 paths and returns a ResourceSpec for each detected resource
 // (collection + item path pair with a readable item schema). The result is sorted by SingularName,
 // then by ItemPath, so the order never depends on map iteration.
-func DiscoverResources(model *libopenapi.DocumentModel[v3high.Document]) []*ResourceSpec {
+//
+// The discovery-control extensions of ADR 0013 are applied here: x-tf-exclude drops a resource,
+// x-tf-name replaces its path-derived name and x-tf-field-name renames attributes. An invalid
+// value, conflicting x-tf-name values or two properties mapping to one attribute return a
+// *DiscoveryError, and no resources.
+func DiscoverResources(model *libopenapi.DocumentModel[v3high.Document]) ([]*ResourceSpec, error) {
 	if model == nil || model.Model.Paths == nil {
-		return nil
+		return nil, nil
 	}
 
 	var allPaths []string
@@ -39,10 +44,17 @@ func DiscoverResources(model *libopenapi.DocumentModel[v3high.Document]) []*Reso
 		if resource == "" {
 			continue
 		}
+		info := &pathInfo{path: path, hasID: hasID, item: pathItem}
+		// Validate every discovery-control value, including on paths that end up unused.
+		if _, err := pathExcluded(info); err != nil {
+			return nil, err
+		}
+		if _, err := pathNames(info); err != nil {
+			return nil, err
+		}
 		if _, ok := groups[resource]; !ok {
 			groups[resource] = &resourceGroup{}
 		}
-		info := &pathInfo{path: path, hasID: hasID, item: pathItem}
 		if hasID {
 			groups[resource].itemPath = info
 		} else {
@@ -50,12 +62,33 @@ func DiscoverResources(model *libopenapi.DocumentModel[v3high.Document]) []*Reso
 		}
 	}
 
+	names := make([]string, 0, len(groups))
+	for name := range groups {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
 	var specs []*ResourceSpec
-	for name, g := range groups {
+	for _, name := range names {
+		g := groups[name]
 		if g.itemPath == nil {
 			continue // need the item path for Read
 		}
-		spec := buildResourceSpec(name, g.listPath, g.itemPath)
+		excluded, err := groupExcluded(g)
+		if err != nil {
+			return nil, err
+		}
+		if excluded {
+			continue
+		}
+		singular, err := resolveResourceName(name, g)
+		if err != nil {
+			return nil, err
+		}
+		spec, err := buildResourceSpec(name, singular, g.listPath, g.itemPath)
+		if err != nil {
+			return nil, &DiscoveryError{Resource: singular, Path: g.itemPath.path, Msg: err.Error()}
+		}
 		if spec != nil && len(spec.Fields) > 0 {
 			specs = append(specs, spec)
 		}
@@ -66,12 +99,24 @@ func DiscoverResources(model *libopenapi.DocumentModel[v3high.Document]) []*Reso
 		}
 		return specs[i].ItemPath < specs[j].ItemPath
 	})
-	return specs
+	return specs, nil
 }
 
-// buildResourceSpec assembles a ResourceSpec from the list and item path entries.
-func buildResourceSpec(name string, listInfo, itemInfo *pathInfo) *ResourceSpec {
-	singular := singularizeName(name)
+// groupExcluded reports whether x-tf-exclude: true is set on the collection or item path item of
+// a resource group, or on any of their operations.
+func groupExcluded(g *resourceGroup) (bool, error) {
+	for _, info := range []*pathInfo{g.listPath, g.itemPath} {
+		excluded, err := pathExcluded(info)
+		if err != nil || excluded {
+			return excluded, err
+		}
+	}
+	return false, nil
+}
+
+// buildResourceSpec assembles a ResourceSpec from the list and item path entries. name is the
+// path-derived group name and singular the resolved singular resource name.
+func buildResourceSpec(name, singular string, listInfo, itemInfo *pathInfo) (*ResourceSpec, error) {
 	rs := &ResourceSpec{SingularName: singular, PluralName: pluralizeName(singular)}
 
 	// Paths
@@ -115,17 +160,21 @@ func buildResourceSpec(name string, listInfo, itemInfo *pathInfo) *ResourceSpec 
 	// Schema: use GET /{id}/ 200 response
 	itemSchema := extractResponseSchema(itemInfo.item.Get)
 	if itemSchema == nil {
-		return nil
+		return nil, nil
 	}
 	writeFields := map[string]bool{}
 	if listInfo != nil && listInfo.item.Post != nil {
 		writeFields = extractRequestBodyFields(listInfo.item.Post)
 	}
-	rs.Fields = buildFieldSpecs(itemSchema, name, writeFields)
+	fields, err := buildFieldSpecs(itemSchema, name, writeFields)
+	if err != nil {
+		return nil, err
+	}
+	rs.Fields = fields
 
 	rs.IDField = "id"
 
-	return rs
+	return rs, nil
 }
 
 // extractResponseSchema returns the JSON schema from the first 200/201 response of an operation.

@@ -138,14 +138,17 @@ func collisionError(kind, name string, first, second catalogEntry) error {
 func collisionHint(first, second catalogEntry) string {
 	switch {
 	case first.Service == "" && second.Service == "":
-		return "rename one of the conflicting paths in the OpenAPI spec"
+		return "rename one of the conflicting paths in the OpenAPI spec or set a distinct " +
+			"`x-tf-name` on one of them"
 	case first.Service != second.Service:
 		return fmt.Sprintf(
-			"set a distinct `prefix` for service %q or %q in the manifest",
+			"set a distinct `prefix` for service %q or %q in the manifest, or a distinct "+
+				"`x-tf-name` in one of their OpenAPI specs",
 			first.Service, second.Service)
 	default:
 		return fmt.Sprintf(
-			"set a distinct `prefix` for service %q in the manifest or rename one of the "+
-				"conflicting paths in its OpenAPI spec", first.Service)
+			"set a distinct `prefix` for service %q in the manifest, or rename one of the "+
+				"conflicting paths or set a distinct `x-tf-name` in its OpenAPI spec",
+			first.Service)
 	}
 }

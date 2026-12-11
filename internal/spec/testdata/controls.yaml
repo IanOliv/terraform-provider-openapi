@@ -1,0 +1,211 @@
+openapi: "3.0.3"
+info:
+  title: Discovery controls
+  version: "1"
+paths:
+  # Renamed through the collection path item, with renamed attributes at every depth.
+  /api/cdns/:
+    x-tf-name: content_delivery_network
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Cdn"
+    post:
+      x-tf-name: content_delivery_network
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CdnWrite"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Cdn"
+  /api/cdns/{id}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Cdn"
+    patch:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Cdn"
+    delete:
+      responses:
+        "204":
+          description: Deleted
+  # Renamed through the item path item only.
+  /api/gizmos/:
+    get:
+      responses:
+        "200":
+          description: OK
+    post:
+      responses:
+        "201":
+          description: Created
+  /api/gizmos/{id}/:
+    x-tf-name: gizmo_device
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plain"
+  # Excluded through the collection path item.
+  /api/secrets/:
+    x-tf-exclude: true
+    get:
+      responses:
+        "200":
+          description: OK
+  /api/secrets/{id}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plain"
+  # Excluded through the item path item.
+  /api/admins/:
+    get:
+      responses:
+        "200":
+          description: OK
+  /api/admins/{id}/:
+    x-tf-exclude: true
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plain"
+  # Excluded through the collection POST operation.
+  /api/jobs/:
+    post:
+      x-tf-exclude: true
+      responses:
+        "201":
+          description: Created
+  /api/jobs/{id}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plain"
+  # Excluded through an item operation; its x-tf-name and broken field names are never read.
+  /api/tasks/{id}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Colliding"
+    delete:
+      x-tf-exclude: true
+      responses:
+        "204":
+          description: Deleted
+  # x-tf-exclude: false keeps the resource.
+  /api/zones/:
+    x-tf-exclude: false
+    get:
+      responses:
+        "200":
+          description: OK
+  /api/zones/{id}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Plain"
+components:
+  schemas:
+    Plain:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+    Colliding:
+      type: object
+      properties:
+        id:
+          type: integer
+        fooBar:
+          type: string
+        foo_bar:
+          type: string
+    CdnWrite:
+      type: object
+      required: [displayName]
+      properties:
+        displayName:
+          type: string
+        originHost:
+          type: string
+        settings:
+          type: object
+        rules:
+          type: array
+    Cdn:
+      type: object
+      required: [displayName]
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        displayName:
+          type: string
+          x-tf-field-name: label
+        originHost:
+          type: string
+        settings:
+          type: object
+          properties:
+            cacheTTL:
+              type: integer
+              x-tf-field-name: ttl_seconds
+            gzip:
+              type: boolean
+        rules:
+          type: array
+          items:
+            type: object
+            properties:
+              matchPath:
+                type: string
+                x-tf-field-name: pattern

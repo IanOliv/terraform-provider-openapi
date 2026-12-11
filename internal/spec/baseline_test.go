@@ -47,7 +47,10 @@ func TestDiscoverResources_BaselineUnchanged(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read %s: %v", fixture, err)
 			}
-			specs := DiscoverResources(parseSpec(t, string(raw)))
+			specs, err := DiscoverResources(parseSpec(t, string(raw)))
+			if err != nil {
+				t.Fatalf("DiscoverResources: %v", err)
+			}
 			got, err := json.MarshalIndent(specs, "", "  ")
 			if err != nil {
 				t.Fatalf("marshal: %v", err)

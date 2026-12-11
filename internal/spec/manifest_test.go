@@ -189,7 +189,7 @@ func TestLoadManifest_FileFixtureResolvesAgainstManifestDirectory(t *testing.T) 
 		if err != nil {
 			t.Fatalf("LoadModelWithTimeout(%q): %v", s.ResolvedSpec, err)
 		}
-		if len(DiscoverResources(model)) == 0 {
+		if len(mustDiscover(t, model)) == 0 {
 			t.Errorf("service %q: no resources discovered", s.Name)
 		}
 	}
@@ -267,7 +267,7 @@ func TestLoadManifest_HTTPResolvesAgainstManifestURL(t *testing.T) {
 		if err != nil {
 			t.Fatalf("LoadModelWithTimeout(%q): %v", s.ResolvedSpec, err)
 		}
-		if len(DiscoverResources(model)) != 1 {
+		if len(mustDiscover(t, model)) != 1 {
 			t.Errorf("service %q: expected one resource", s.Name)
 		}
 	}

@@ -17,7 +17,7 @@ func TestBuildFieldSpecs(t *testing.T) {
 	}
 
 	writeFields := map[string]bool{"name": true, "size": true}
-	byName := fieldsByName(buildFieldSpecs(proxy.Schema(), "res", writeFields))
+	byName := fieldsByName(mustBuildFieldSpecs(t, proxy.Schema(), "res", writeFields))
 
 	// id: not in write body -> Computed derived from OAS (not writable); IsID set by buildFieldSpecs
 	id := byName["id"]
@@ -94,7 +94,7 @@ func TestBuildFieldSpecs_ClientSideID(t *testing.T) {
 	}
 
 	writeFields := map[string]bool{"id": true, "name": true, "size": true}
-	byName := fieldsByName(buildFieldSpecs(proxy.Schema(), "res", writeFields))
+	byName := fieldsByName(mustBuildFieldSpecs(t, proxy.Schema(), "res", writeFields))
 
 	id := byName["id"]
 	if id == nil {
@@ -128,7 +128,7 @@ func TestBuildFieldSpec_NilSchema(t *testing.T) {
 			name = "writable"
 		}
 		t.Run(name, func(t *testing.T) {
-			got := buildFieldSpec(nil, "res", "field", false, tt.writable)
+			got := mustBuildFieldSpec(t, nil, "field", false, tt.writable)
 			if got.Type != "string" {
 				t.Errorf("Type = %q, want %q", got.Type, "string")
 			}
@@ -284,7 +284,7 @@ func TestBuildFieldSpec(t *testing.T) {
 			if !ok {
 				t.Fatalf("schema %q not found in test spec", tt.schemaName)
 			}
-			got := buildFieldSpec(proxy.Schema(), "res", tt.fieldName, tt.required, tt.writable)
+			got := mustBuildFieldSpec(t, proxy.Schema(), tt.fieldName, tt.required, tt.writable)
 
 			if got.Type != tt.wantType {
 				t.Errorf("Type = %q, want %q", got.Type, tt.wantType)
@@ -338,7 +338,7 @@ func TestBuildFieldSpec_Validation(t *testing.T) {
 		if !ok {
 			t.Fatalf("schema %q not found", name)
 		}
-		return buildFieldSpec(proxy.Schema(), "res", "field", false, true)
+		return mustBuildFieldSpec(t, proxy.Schema(), "field", false, true)
 	}
 
 	t.Run("maxLength", func(t *testing.T) {
@@ -433,7 +433,7 @@ func TestBuildFieldSpec_Default(t *testing.T) {
 		if !ok {
 			t.Fatalf("schema %q not found", schemaName)
 		}
-		return buildFieldSpec(proxy.Schema(), "res", "field", false, true)
+		return mustBuildFieldSpec(t, proxy.Schema(), "field", false, true)
 	}
 
 	t.Run("string default", func(t *testing.T) {
@@ -491,7 +491,7 @@ func TestBuildFieldSpec_Default(t *testing.T) {
 		if !ok {
 			t.Fatal("DefaultInteger schema not found")
 		}
-		f := buildFieldSpec(proxy.Schema(), "res", "field", false, false)
+		f := mustBuildFieldSpec(t, proxy.Schema(), "field", false, false)
 		// Default is still parsed from schema, but hasDefault logic in schema.go gates its application
 		// The spec layer records it regardless of writability.
 		_ = f

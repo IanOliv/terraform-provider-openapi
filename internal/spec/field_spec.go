@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"fmt"
 	"log"
 
 	"github.com/pb33f/libopenapi/datamodel/high/base"
@@ -8,14 +9,16 @@ import (
 )
 
 // buildFieldSpecs converts an OAS3 object schema into a slice of FieldSpecs,
-// marking fields absent from writeFields as computed.
+// marking fields absent from writeFields as computed. The identifier is the property whose
+// automatic attribute name is "id"; x-tf-field-name cannot rename it, and no other top-level
+// property may be renamed to "id" or to the reserved "timeouts" block name.
 func buildFieldSpecs(
 	schema *base.Schema,
 	resourceName string,
 	writeFields map[string]bool,
-) []*FieldSpec {
+) ([]*FieldSpec, error) {
 	if schema == nil || schema.Properties == nil {
-		return nil
+		return nil, nil
 	}
 
 	requiredSet := map[string]bool{}
@@ -25,23 +28,62 @@ func buildFieldSpecs(
 
 	var fields []*FieldSpec
 	for propName, propProxy := range schema.Properties.FromOldest() {
-		fields = append(fields,
-			buildFieldSpec(
-				propProxy.Schema(),
-				resourceName,
-				propName,
-				requiredSet[propName],
-				writeFields[propName]))
+		f, err := buildFieldSpec(
+			propProxy.Schema(),
+			resourceName,
+			propName,
+			requiredSet[propName],
+			writeFields[propName])
+		if err != nil {
+			return nil, err
+		}
+		fields = append(fields, f)
 	}
 
 	for _, f := range fields {
-		if f.Name == "id" {
+		automatic := toSnakeCase(f.OASName)
+		switch {
+		case automatic == "id" && f.Name != "id":
+			return nil, fmt.Errorf("property %q is the resource identifier; its attribute name "+
+				"stays \"id\", remove %s %q", f.OASName, extFieldName, f.Name)
+		case automatic != "id" && f.Name == "id":
+			return nil, fmt.Errorf("property %q: %s \"id\" is reserved for the resource "+
+				"identifier; choose another name", f.OASName, extFieldName)
+		case automatic != "timeouts" && f.Name == "timeouts":
+			return nil, fmt.Errorf("property %q: %s \"timeouts\" is reserved for the "+
+				"timeouts block; choose another name", f.OASName, extFieldName)
+		}
+	}
+	if err := checkAttributeNames(fields, ""); err != nil {
+		return nil, err
+	}
+
+	for _, f := range fields {
+		if toSnakeCase(f.OASName) == "id" {
 			f.IsID = true
 			break
 		}
 	}
 
-	return fields
+	return fields, nil
+}
+
+// checkAttributeNames returns an error when two properties of one object map to the same
+// Terraform attribute name. parent is the dotted OAS path of the object, empty at the top level.
+func checkAttributeNames(fields []*FieldSpec, parent string) error {
+	seen := make(map[string]string, len(fields))
+	for _, f := range fields {
+		if other, ok := seen[f.Name]; ok {
+			where := "the resource schema"
+			if parent != "" {
+				where = fmt.Sprintf("object %q", parent)
+			}
+			return fmt.Errorf("properties %q and %q of %s both map to attribute %q; set a "+
+				"distinct %s on one of them", other, f.OASName, where, f.Name, extFieldName)
+		}
+		seen[f.Name] = f.OASName
+	}
+	return nil
 }
 
 // buildFieldSpec converts a single OAS3 property schema into a FieldSpec.
@@ -51,14 +93,20 @@ func buildFieldSpec(
 	name string,
 	required bool,
 	writable bool,
-) *FieldSpec {
+) (*FieldSpec, error) {
 	f := &FieldSpec{OASName: name, Name: toSnakeCase(name)}
 
 	if schema == nil {
 		f.Type = "string"
 		f.Computed = !writable
-		return f
+		return f, nil
 	}
+
+	attrName, err := fieldName(schema.Extensions, name)
+	if err != nil {
+		return nil, fmt.Errorf("property %q: %w", name, err)
+	}
+	f.Name = attrName
 
 	// Type
 
@@ -121,22 +169,37 @@ func buildFieldSpec(
 			nestedRequired[r] = true
 		}
 		for propName, propProxy := range schema.Properties.FromOldest() {
-			f.Nested = append(f.Nested,
-				buildFieldSpec(
-					propProxy.Schema(),
-					resourceName,
-					propName,
-					nestedRequired[propName],
-					true))
+			nf, err := buildFieldSpec(
+				propProxy.Schema(),
+				resourceName,
+				propName,
+				nestedRequired[propName],
+				true)
+			if err != nil {
+				return nil, fmt.Errorf("property %q: %w", name, err)
+			}
+			f.Nested = append(f.Nested, nf)
+		}
+		if err := checkAttributeNames(f.Nested, name); err != nil {
+			return nil, err
 		}
 	}
 
 	// Element type for arrays
 	if f.Type == "array" && schema.Items != nil && schema.Items.IsA() && schema.Items.A != nil {
-		f.ItemSpec = buildFieldSpec(schema.Items.A.Schema(), resourceName, "item", false, true)
+		itemSchema := schema.Items.A.Schema()
+		if itemSchema != nil && extensionNode(itemSchema.Extensions, extFieldName) != nil {
+			return nil, fmt.Errorf("property %q: %s on an array items schema has no attribute "+
+				"to rename; set it on the property schema instead", name, extFieldName)
+		}
+		item, err := buildFieldSpec(itemSchema, resourceName, "item", false, true)
+		if err != nil {
+			return nil, fmt.Errorf("property %q: %w", name, err)
+		}
+		f.ItemSpec = item
 	}
 
-	return f
+	return f, nil
 }
 
 // boolExtension reads a boolean OAS vendor extension from a schema.

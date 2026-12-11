@@ -9,7 +9,7 @@ import (
 // --- DiscoverResources ---------------------------------------------------------------------------
 
 func TestDiscoverResources_NilModel(t *testing.T) {
-	if got := DiscoverResources(nil); got != nil {
+	if got := mustDiscover(t, nil); got != nil {
 		t.Errorf("DiscoverResources(nil) = %v, want nil", got)
 	}
 }
@@ -22,13 +22,13 @@ info:
   version: "1"
 paths: {}
 `)
-	if got := DiscoverResources(model); len(got) != 0 {
+	if got := mustDiscover(t, model); len(got) != 0 {
 		t.Errorf("expected no resources, got %d", len(got))
 	}
 }
 
 func TestDiscoverResources_FullCRUD(t *testing.T) {
-	specs := DiscoverResources(mustParseFixture(t, "widgets.yaml"))
+	specs := mustDiscover(t, mustParseFixture(t, "widgets.yaml"))
 	if len(specs) != 1 {
 		t.Fatalf("expected 1 resource, got %d", len(specs))
 	}
@@ -102,7 +102,7 @@ func TestDiscoverResources_FullCRUD(t *testing.T) {
 }
 
 func TestDiscoverResources_PUTUpdate(t *testing.T) {
-	specs := DiscoverResources(parseSpec(t, `
+	specs := mustDiscover(t, parseSpec(t, `
 openapi: "3.0.3"
 info:
   title: Test
@@ -140,7 +140,7 @@ paths:
 }
 
 func TestDiscoverResources_NoGETExcludesResource(t *testing.T) {
-	specs := DiscoverResources(parseSpec(t, `
+	specs := mustDiscover(t, parseSpec(t, `
 openapi: "3.0.3"
 info:
   title: Test
@@ -163,7 +163,7 @@ paths:
 }
 
 func TestDiscoverResources_ItemPathOnly(t *testing.T) {
-	specs := DiscoverResources(parseSpec(t, `
+	specs := mustDiscover(t, parseSpec(t, `
 openapi: "3.0.3"
 info:
   title: Test
@@ -196,7 +196,7 @@ paths:
 }
 
 func TestDiscoverResources_CamelCaseFieldsConvertedToSnake(t *testing.T) {
-	specs := DiscoverResources(parseSpec(t, `
+	specs := mustDiscover(t, parseSpec(t, `
 openapi: "3.0.3"
 info:
   title: Pets
@@ -266,7 +266,7 @@ paths:
 }
 
 func TestDiscoverResources_MultipleResources(t *testing.T) {
-	specs := DiscoverResources(parseSpec(t, `
+	specs := mustDiscover(t, parseSpec(t, `
 openapi: "3.0.3"
 info:
   title: Test
@@ -320,7 +320,7 @@ paths:
 // --- DiscoverResources x-timeout -----------------------------------------------------------------
 
 func TestDiscoverResources_Timeouts(t *testing.T) {
-	specs := DiscoverResources(mustParseFixture(t, "timeouts.yaml"))
+	specs := mustDiscover(t, mustParseFixture(t, "timeouts.yaml"))
 	if len(specs) != 1 {
 		t.Fatalf("expected 1 resource, got %d", len(specs))
 	}
@@ -344,7 +344,7 @@ func TestDiscoverResources_Timeouts(t *testing.T) {
 }
 
 func TestDiscoverResources_TimeoutsAbsent(t *testing.T) {
-	specs := DiscoverResources(mustParseFixture(t, "widgets.yaml"))
+	specs := mustDiscover(t, mustParseFixture(t, "widgets.yaml"))
 	if len(specs) != 1 {
 		t.Fatalf("expected 1 resource, got %d", len(specs))
 	}
@@ -370,7 +370,7 @@ func TestDiscoverResources_TimeoutsAbsent(t *testing.T) {
 // --- DiscoverResources validation ----------------------------------------------------------------
 
 func TestDiscoverResources_Validation(t *testing.T) {
-	specs := DiscoverResources(mustParseFixture(t, "validation.yaml"))
+	specs := mustDiscover(t, mustParseFixture(t, "validation.yaml"))
 	if len(specs) != 1 {
 		t.Fatalf("expected 1 resource, got %d", len(specs))
 	}
@@ -499,7 +499,7 @@ func TestDiscoverResources_Validation(t *testing.T) {
 func TestDiscoverResources_SortedBySingularNameAcrossRuns(t *testing.T) {
 	want := "apple,banana,cherry,date,fig,kiwi,mango,zebra"
 	for range 30 {
-		specs := DiscoverResources(mustParseFixture(t, "ordering.yaml"))
+		specs := mustDiscover(t, mustParseFixture(t, "ordering.yaml"))
 		names := make([]string, 0, len(specs))
 		for _, s := range specs {
 			names = append(names, s.SingularName)
