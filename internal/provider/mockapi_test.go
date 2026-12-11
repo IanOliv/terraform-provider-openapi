@@ -1,8 +1,10 @@
 package provider
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -25,6 +27,8 @@ type recordedRequest struct {
 	Method        string
 	Path          string
 	Authorization string
+	// Body is the decoded JSON object body; nil when the request had no JSON object body.
+	Body map[string]any
 }
 
 // crudServer is a generic in-memory REST API for acceptance tests. It serves a collection
@@ -117,11 +121,22 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func (self *crudServer) handle(w http.ResponseWriter, r *http.Request) {
 	self.mu.Lock()
 	defer self.mu.Unlock()
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "unreadable body"})
+		return
+	}
+	var recorded map[string]any
+	if len(raw) > 0 && json.Unmarshal(raw, &recorded) != nil {
+		recorded = nil
+	}
 	self.requests = append(self.requests, recordedRequest{
 		Method:        r.Method,
 		Path:          r.URL.Path,
 		Authorization: r.Header.Get("Authorization"),
+		Body:          recorded,
 	})
+	r.Body = io.NopCloser(bytes.NewReader(raw))
 
 	if self.token != "" && r.Header.Get("Authorization") != "Bearer "+self.token {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "invalid token"})

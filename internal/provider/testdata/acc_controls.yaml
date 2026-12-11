@@ -1,0 +1,105 @@
+openapi: "3.0.3"
+info:
+  title: Edge API with discovery controls
+  version: "1"
+paths:
+  # The path-derived name would be cdn; x-tf-name makes it content_delivery_network.
+  /api/v1/cdns/:
+    x-tf-name: content_delivery_network
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Cdn"
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CdnWrite"
+      responses:
+        "201":
+          description: Created
+  /api/v1/cdns/{id}/:
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Cdn"
+    patch:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CdnWrite"
+      responses:
+        "200":
+          description: OK
+    delete:
+      responses:
+        "204":
+          description: Deleted
+  # Excluded: no resource, no data source, no catalog entry.
+  /api/v1/secrets/:
+    x-tf-exclude: true
+    get:
+      responses:
+        "200":
+          description: OK
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CdnWrite"
+      responses:
+        "201":
+          description: Created
+  /api/v1/secrets/{id}/:
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Cdn"
+components:
+  schemas:
+    CdnWrite:
+      type: object
+      required: [displayName]
+      properties:
+        displayName:
+          type: string
+        originHost:
+          type: string
+        settings:
+          type: object
+          properties:
+            cacheTTL:
+              type: integer
+    Cdn:
+      type: object
+      required: [id, displayName]
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        displayName:
+          type: string
+          x-tf-field-name: label
+        originHost:
+          type: string
+          x-tf-field-name: origin
+        settings:
+          type: object
+          properties:
+            cacheTTL:
+              type: integer
+              x-tf-field-name: ttl_seconds

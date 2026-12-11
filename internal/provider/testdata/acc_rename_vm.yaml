@@ -1,0 +1,33 @@
+openapi: "3.0.3"
+info:
+  title: Machines API renaming its resource to vm
+  version: "1"
+paths:
+  /api/v1/machines/:
+    x-tf-name: vm
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+      responses:
+        "201":
+          description: Created
+  /api/v1/machines/{id}/:
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                    readOnly: true
+                  name:
+                    type: string
