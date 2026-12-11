@@ -154,9 +154,7 @@ func fieldToResourceSchemaAttr(f *spec.FieldSpec) schema.Attribute {
 		planMods := []planmodifier.Int64{}
 		if f.Immutable {
 			planMods = append(planMods, int64planmodifier.UseNonNullStateForUnknown())
-			if f.RejectChange {
-				planMods = append(planMods, rejectChangeModifier{})
-			} else {
+			if !f.RejectChange { // x-tf-on-change: error is enforced by ModifyPlan
 				planMods = append(planMods, int64planmodifier.RequiresReplace())
 			}
 		}
@@ -179,9 +177,7 @@ func fieldToResourceSchemaAttr(f *spec.FieldSpec) schema.Attribute {
 		planMods := []planmodifier.Float64{}
 		if f.Immutable {
 			planMods = append(planMods, float64planmodifier.UseNonNullStateForUnknown())
-			if f.RejectChange {
-				planMods = append(planMods, rejectChangeModifier{})
-			} else {
+			if !f.RejectChange { // x-tf-on-change: error is enforced by ModifyPlan
 				planMods = append(planMods, float64planmodifier.RequiresReplace())
 			}
 		}
@@ -203,9 +199,7 @@ func fieldToResourceSchemaAttr(f *spec.FieldSpec) schema.Attribute {
 		planMods := []planmodifier.Bool{}
 		if f.Immutable {
 			planMods = append(planMods, boolplanmodifier.UseNonNullStateForUnknown())
-			if f.RejectChange {
-				planMods = append(planMods, rejectChangeModifier{})
-			} else {
+			if !f.RejectChange { // x-tf-on-change: error is enforced by ModifyPlan
 				planMods = append(planMods, boolplanmodifier.RequiresReplace())
 			}
 		}
@@ -227,9 +221,7 @@ func fieldToResourceSchemaAttr(f *spec.FieldSpec) schema.Attribute {
 		planMods := []planmodifier.String{}
 		if f.Immutable {
 			planMods = append(planMods, stringplanmodifier.UseNonNullStateForUnknown())
-			if f.RejectChange {
-				planMods = append(planMods, rejectChangeModifier{})
-			} else {
+			if !f.RejectChange { // x-tf-on-change: error is enforced by ModifyPlan
 				planMods = append(planMods, stringplanmodifier.RequiresReplace())
 			}
 		}
@@ -352,9 +344,7 @@ func fieldToResourceSchemaAttr(f *spec.FieldSpec) schema.Attribute {
 		planMods := []planmodifier.String{}
 		if f.Immutable {
 			planMods = append(planMods, stringplanmodifier.UseNonNullStateForUnknown())
-			if f.RejectChange {
-				planMods = append(planMods, rejectChangeModifier{})
-			} else {
+			if !f.RejectChange { // x-tf-on-change: error is enforced by ModifyPlan
 				planMods = append(planMods, stringplanmodifier.RequiresReplace())
 			}
 		}

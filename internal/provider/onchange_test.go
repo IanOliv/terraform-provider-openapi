@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
-	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -18,73 +17,6 @@ import (
 	"github.com/republique-et-canton-de-geneve/terraform-provider-openapi/internal/spec"
 )
 
-func TestCheckPlannedChange(t *testing.T) {
-	present := tftypes.NewValue(tftypes.String, "x")
-	absent := tftypes.NewValue(tftypes.String, nil)
-	p := path.Root("region")
-	cases := []struct {
-		name         string
-		state, plan  tftypes.Value
-		stateV, plnV attr.Value
-		wantErr      bool
-	}{
-		{"change", present, present, types.StringValue("eu"), types.StringValue("us"), true},
-		{"unchanged", present, present, types.StringValue("eu"), types.StringValue("eu"), false},
-		{"create", absent, present, types.StringNull(), types.StringValue("us"), false},
-		{"destroy", present, absent, types.StringValue("eu"), types.StringNull(), false},
-		{"unknown plan", present, present, types.StringValue("eu"), types.StringUnknown(), false},
-		{"null prior value", present, present, types.StringNull(), types.StringValue("us"), false},
-		{"integer change", present, present, types.Int64Value(1), types.Int64Value(2), true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var diags diag.Diagnostics
-			checkPlannedChange(tc.state, tc.plan, p, tc.stateV, tc.plnV, &diags)
-			if diags.HasError() != tc.wantErr {
-				t.Fatalf("HasError = %v, want %v: %v", diags.HasError(), tc.wantErr, diags)
-			}
-			if tc.wantErr {
-				text := diagText(diags)
-				for _, want := range []string{"Immutable Attribute Cannot Change", "changing region",
-					"terraform apply -replace=<resource address>"} {
-					if !strings.Contains(text, want) {
-						t.Errorf("diagnostic lacks %q: %s", want, text)
-					}
-				}
-				assertNoSecrets(t, text, "eu", "us")
-			}
-		})
-	}
-}
-
-func TestRejectChangeModifier_AllTypes(t *testing.T) {
-	ctx := t.Context()
-	state := tfsdk.State{Raw: tftypes.NewValue(tftypes.String, "x")}
-	plan := tfsdk.Plan{Raw: tftypes.NewValue(tftypes.String, "x")}
-	m := rejectChangeModifier{}
-	if m.Description(ctx) == "" || m.MarkdownDescription(ctx) == "" {
-		t.Error("descriptions must be set")
-	}
-	var s planmodifier.StringResponse
-	m.PlanModifyString(ctx, planmodifier.StringRequest{State: state, Plan: plan, Path: path.Root("a"),
-		StateValue: types.StringValue("1"), PlanValue: types.StringValue("2")}, &s)
-	var i planmodifier.Int64Response
-	m.PlanModifyInt64(ctx, planmodifier.Int64Request{State: state, Plan: plan, Path: path.Root("b"),
-		StateValue: types.Int64Value(1), PlanValue: types.Int64Value(2)}, &i)
-	var f planmodifier.Float64Response
-	m.PlanModifyFloat64(ctx, planmodifier.Float64Request{State: state, Plan: plan, Path: path.Root("c"),
-		StateValue: types.Float64Value(1), PlanValue: types.Float64Value(2)}, &f)
-	var b planmodifier.BoolResponse
-	m.PlanModifyBool(ctx, planmodifier.BoolRequest{State: state, Plan: plan, Path: path.Root("d"),
-		StateValue: types.BoolValue(true), PlanValue: types.BoolValue(false)}, &b)
-	for name, d := range map[string]diag.Diagnostics{"string": s.Diagnostics, "int64": i.Diagnostics,
-		"float64": f.Diagnostics, "bool": b.Diagnostics} {
-		if !d.HasError() {
-			t.Errorf("%s: no error", name)
-		}
-	}
-}
-
 // onChangeResource loads the acceptance fixture and returns its server resource.
 func onChangeResource(t *testing.T) *DynamicResource {
 	t.Helper()
@@ -94,48 +26,43 @@ func onChangeResource(t *testing.T) *DynamicResource {
 
 func TestOnChange_SchemaModifiers(t *testing.T) {
 	r := onChangeResource(t)
-	hasReject := func(mods []planmodifier.String) (reject, replace bool) {
+	replaces := func(mods []planmodifier.String) bool {
 		for _, m := range mods {
-			if _, ok := m.(rejectChangeModifier); ok {
-				reject = true
-			}
 			if strings.Contains(fmt.Sprintf("%T", m), "requiresReplace") {
-				replace = true
+				return true
 			}
 		}
-		return reject, replace
+		return false
 	}
-	region, ok := r.tfSchema.Attributes["region"].(schema.StringAttribute)
-	if !ok {
-		t.Fatal("region is not a string attribute")
-	}
-	if reject, replace := hasReject(region.PlanModifiers); !reject || replace {
-		t.Errorf("region: reject=%v replace=%v, want reject only", reject, replace)
-	}
-	zone, ok := r.tfSchema.Attributes["zone"].(schema.StringAttribute)
-	if !ok {
-		t.Fatal("zone is not a string attribute")
-	}
-	if reject, replace := hasReject(zone.PlanModifiers); reject || !replace {
-		t.Errorf("zone: reject=%v replace=%v, want replace only", reject, replace)
+	attrOf := func(attrs map[string]schema.Attribute, name string) schema.StringAttribute {
+		a, ok := attrs[name].(schema.StringAttribute)
+		if !ok {
+			t.Fatalf("%s is not a string attribute", name)
+		}
+		return a
 	}
 	settings, ok := r.tfSchema.Attributes["settings"].(schema.SingleNestedAttribute)
 	if !ok {
 		t.Fatal("settings is not a nested attribute")
 	}
-	tier, ok := settings.Attributes["tier"].(schema.StringAttribute)
-	if !ok {
-		t.Fatal("tier is not a string attribute")
+	for name, a := range map[string]schema.StringAttribute{
+		"region":        attrOf(r.tfSchema.Attributes, "region"),
+		"settings.tier": attrOf(settings.Attributes, "tier"),
+	} {
+		if replaces(a.PlanModifiers) || len(a.PlanModifiers) != 1 {
+			t.Errorf("%s: want only UseNonNullStateForUnknown, got %d modifiers", name, len(a.PlanModifiers))
+		}
 	}
-	if reject, replace := hasReject(tier.PlanModifiers); !reject || replace {
-		t.Errorf("settings.tier: reject=%v replace=%v, want reject only", reject, replace)
+	if !replaces(attrOf(r.tfSchema.Attributes, "zone").PlanModifiers) {
+		t.Error("zone (x-immutable alone) must require replacement")
 	}
 }
 
-func TestRejectedChanges_Walk(t *testing.T) {
+// walkFields covers top-level, nested object, list item object and set item object attributes.
+func walkFields() []*spec.FieldSpec {
 	tier := &spec.FieldSpec{Name: "tier", Type: "string", Immutable: true, RejectChange: true}
 	label := &spec.FieldSpec{Name: "label", Type: "string", Immutable: true, RejectChange: true}
-	fields := []*spec.FieldSpec{
+	return []*spec.FieldSpec{
 		{Name: "region", Type: "string", Immutable: true, RejectChange: true},
 		{Name: "name", Type: "string"},
 		{Name: "parent", Type: "string", Synthetic: true, RejectChange: true},
@@ -144,51 +71,182 @@ func TestRejectedChanges_Walk(t *testing.T) {
 		{Name: "set", Type: "array", Unordered: true, UniqueItems: true,
 			ItemSpec: &spec.FieldSpec{Type: "object", Nested: []*spec.FieldSpec{label}}},
 	}
-	objType := map[string]attr.Type{"tier": types.StringType}
-	diskType := map[string]attr.Type{"label": types.StringType}
-	obj := func(v string) attr.Value {
-		return types.ObjectValueMust(objType, map[string]attr.Value{"tier": types.StringValue(v)})
+}
+
+var (
+	walkObjType  = map[string]attr.Type{"tier": types.StringType}
+	walkDiskType = map[string]attr.Type{"label": types.StringType}
+)
+
+func walkObj(v attr.Value) attr.Value {
+	return types.ObjectValueMust(walkObjType, map[string]attr.Value{"tier": v})
+}
+
+func walkDisk(v string) attr.Value {
+	return types.ObjectValueMust(walkDiskType, map[string]attr.Value{"label": types.StringValue(v)})
+}
+
+func walkList(vs ...string) attr.Value {
+	elems := make([]attr.Value, 0, len(vs))
+	for _, v := range vs {
+		elems = append(elems, walkDisk(v))
 	}
-	disk := func(v string) attr.Value {
-		return types.ObjectValueMust(diskType, map[string]attr.Value{"label": types.StringValue(v)})
+	return types.ListValueMust(types.ObjectType{AttrTypes: walkDiskType}, elems)
+}
+
+func walkSet(vs ...string) attr.Value {
+	elems := make([]attr.Value, 0, len(vs))
+	for _, v := range vs {
+		elems = append(elems, walkDisk(v))
 	}
-	diskList := func(vs ...string) attr.Value {
-		elems := make([]attr.Value, 0, len(vs))
-		for _, v := range vs {
-			elems = append(elems, disk(v))
-		}
-		return types.ListValueMust(types.ObjectType{AttrTypes: diskType}, elems)
-	}
-	diskSet := func(v string) attr.Value {
-		return types.SetValueMust(types.ObjectType{AttrTypes: diskType}, []attr.Value{disk(v)})
-	}
-	state := map[string]attr.Value{
+	return types.SetValueMust(types.ObjectType{AttrTypes: walkDiskType}, elems)
+}
+
+func walkState() map[string]attr.Value {
+	return map[string]attr.Value{
 		"region": types.StringValue("eu"), "name": types.StringValue("a"),
-		"parent": types.StringValue("p1"), "settings": obj("gold"),
-		"disks": diskList("d1", "d2"), "set": diskSet("s1"),
+		"parent": types.StringValue("p1"), "settings": walkObj(types.StringValue("gold")),
+		"disks": walkList("d1", "d2"), "set": walkSet("s1", "s2"),
 	}
-	plan := map[string]attr.Value{
-		"region": types.StringValue("us"), "name": types.StringValue("b"),
-		"parent": types.StringValue("p2"), "settings": obj("silver"),
-		"disks": diskList("d1", "x2", "d3"), "set": diskSet("s2"),
-	}
-	got := rejectedChanges(fields, plan, state, path.Empty())
-	want := []string{"region", "settings.tier", "disks[1].label"}
-	if len(got) != len(want) {
-		t.Fatalf("got %v, want %v", got, want)
-	}
-	for i, p := range got {
-		if p.String() != want[i] {
-			t.Errorf("path %d = %s, want %s", i, p, want[i])
+}
+
+func rejectedPaths(rs []rejection) []string {
+	out := make([]string, 0, len(rs))
+	for _, r := range rs {
+		s := r.path.String()
+		if r.inSet {
+			s += " (set)"
 		}
+		out = append(out, s)
 	}
-	if got := rejectedChanges(fields, state, state, path.Empty()); len(got) != 0 {
-		t.Errorf("unchanged: got %v", got)
+	return out
+}
+
+func TestRejectedChanges_Walk(t *testing.T) {
+	cases := []struct {
+		name   string
+		change map[string]attr.Value
+		want   []string
+	}{
+		{"unchanged", nil, nil},
+		{"mutable attributes and synthetic parents are ignored",
+			map[string]attr.Value{"name": types.StringValue("b"), "parent": types.StringValue("p2")}, nil},
+		{"value change", map[string]attr.Value{"region": types.StringValue("us")}, []string{"region"}},
+		{"value to null", map[string]attr.Value{"region": types.StringNull()}, []string{"region"}},
+		{"nested change", map[string]attr.Value{"settings": walkObj(types.StringValue("silver"))},
+			[]string{"settings.tier"}},
+		{"nested object removed", map[string]attr.Value{"settings": types.ObjectNull(walkObjType)},
+			[]string{"settings.tier"}},
+		{"list element changed by position", map[string]attr.Value{"disks": walkList("d2", "d1")},
+			[]string{"disks[0].label", "disks[1].label"}},
+		{"list element appended", map[string]attr.Value{"disks": walkList("d1", "d2", "d3")},
+			[]string{"disks[2].label"}},
+		{"list element removed", map[string]attr.Value{"disks": walkList("d1")}, []string{"disks[1].label"}},
+		{"set element changed", map[string]attr.Value{"set": walkSet("s1", "x2")}, []string{"set (set)"}},
+		{"set element added", map[string]attr.Value{"set": walkSet("s1", "s2", "s3")}, []string{"set (set)"}},
+		{"set reordered is no change", map[string]attr.Value{"set": walkSet("s2", "s1")}, nil},
+		{"unknown values wait for Update", map[string]attr.Value{"region": types.StringUnknown(),
+			"settings": types.ObjectUnknown(walkObjType),
+			"set":      types.SetUnknown(types.ObjectType{AttrTypes: walkDiskType})}, nil},
 	}
-	unknown := map[string]attr.Value{"region": types.StringUnknown(), "settings": types.ObjectUnknown(objType)}
-	if got := rejectedChanges(fields, unknown, state, path.Empty()); len(got) != 0 {
-		t.Errorf("unknown plan: got %v", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := walkState()
+			for k, v := range tc.change {
+				plan[k] = v
+			}
+			got := rejectedPaths(rejectedChanges(walkFields(), plan, walkState(), path.Empty()))
+			if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+		})
 	}
+
+	// Null prior value, as after an import of an object without it: setting it is a change.
+	state := walkState()
+	state["region"] = types.StringNull()
+	state["settings"] = types.ObjectNull(walkObjType)
+	got := rejectedPaths(rejectedChanges(walkFields(), walkState(), state, path.Empty()))
+	if strings.Join(got, ",") != "region,settings.tier" {
+		t.Errorf("null to value: got %v", got)
+	}
+}
+
+func TestModifyPlan_RejectsOnlyExistingResources(t *testing.T) {
+	ctx := t.Context()
+	r := onChangeResource(t)
+	allTypes := onChangeTypes(t, r)
+	build := func(region attr.Value) tftypes.Value {
+		return onChangeObject(t, r, allTypes, region)
+	}
+	null := tftypes.NewValue(allTypes.TerraformType(ctx), nil)
+	cases := []struct {
+		name        string
+		state, plan tftypes.Value
+		wantErr     bool
+	}{
+		{"change", build(types.StringValue("eu")), build(types.StringValue("us")), true},
+		{"null to value", build(types.StringNull()), build(types.StringValue("us")), true},
+		{"value to null", build(types.StringValue("eu")), build(types.StringNull()), true},
+		{"unchanged", build(types.StringValue("eu")), build(types.StringValue("eu")), false},
+		{"unknown", build(types.StringValue("eu")), build(types.StringUnknown()), false},
+		{"create", null, build(types.StringValue("us")), false},
+		{"destroy", build(types.StringValue("eu")), null, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := resource.ModifyPlanRequest{
+				State: tfsdk.State{Schema: r.tfSchema, Raw: tc.state},
+				Plan:  tfsdk.Plan{Schema: r.tfSchema, Raw: tc.plan},
+			}
+			resp := resource.ModifyPlanResponse{Plan: req.Plan}
+			r.ModifyPlan(ctx, req, &resp)
+			if resp.Diagnostics.HasError() != tc.wantErr {
+				t.Fatalf("HasError = %v: %s", resp.Diagnostics.HasError(), diagText(resp.Diagnostics))
+			}
+			if tc.wantErr {
+				text := diagText(resp.Diagnostics)
+				for _, want := range []string{rejectChangeSummary, "changing region",
+					"terraform apply -replace=<resource address>"} {
+					if !strings.Contains(text, want) {
+						t.Errorf("diagnostic lacks %q: %s", want, text)
+					}
+				}
+				assertNoSecrets(t, text, `"eu"`, `"us"`)
+			}
+		})
+	}
+}
+
+// onChangeTypes returns the object type of the server resource, timeouts included.
+func onChangeTypes(t *testing.T, r *DynamicResource) types.ObjectType {
+	t.Helper()
+	allTypes := make(map[string]attr.Type, len(r.attrTypes)+1)
+	for k, v := range r.attrTypes {
+		allTypes[k] = v
+	}
+	allTypes["timeouts"] = r.timeoutsType
+	return types.ObjectType{AttrTypes: allTypes}
+}
+
+// onChangeObject builds a server plan or state with the given region.
+func onChangeObject(t *testing.T, r *DynamicResource, typ types.ObjectType, region attr.Value) tftypes.Value {
+	t.Helper()
+	settingsType, ok := r.attrTypes["settings"].(types.ObjectType)
+	if !ok {
+		t.Fatal("settings is not an object type")
+	}
+	settings := types.ObjectValueMust(settingsType.AttrTypes, map[string]attr.Value{
+		"tier": types.StringValue("gold"), "note": types.StringValue("n")})
+	obj := objectWith(t, typ.AttrTypes, map[string]attr.Value{
+		"id": types.StringValue("1"), "name": types.StringValue("a"),
+		"region": region, "zone": types.StringValue("z"), "settings": settings,
+	})
+	raw, err := obj.ToTerraformValue(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }
 
 func TestOnChange_UpdateFailsBeforeRequest(t *testing.T) {
@@ -201,28 +259,9 @@ func TestOnChange_UpdateFailsBeforeRequest(t *testing.T) {
 	}
 	r.client = client
 
-	allTypes := make(map[string]attr.Type, len(r.attrTypes)+1)
-	for k, v := range r.attrTypes {
-		allTypes[k] = v
-	}
-	allTypes["timeouts"] = r.timeoutsType
-	settingsType, ok := r.attrTypes["settings"].(types.ObjectType)
-	if !ok {
-		t.Fatal("settings is not an object type")
-	}
+	typ := onChangeTypes(t, r)
 	build := func(region string) tftypes.Value {
-		settings := types.ObjectValueMust(settingsType.AttrTypes, map[string]attr.Value{
-			"tier": types.StringValue("gold"), "note": types.StringValue("n")})
-		obj := objectWith(t, allTypes, map[string]attr.Value{
-			"id": types.StringValue("1"), "name": types.StringValue("a"),
-			"region": types.StringValue(region), "zone": types.StringValue("z"),
-			"settings": settings,
-		})
-		raw, err := obj.ToTerraformValue(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return raw
+		return onChangeObject(t, r, typ, types.StringValue(region))
 	}
 	req := resource.UpdateRequest{
 		Plan:  tfsdk.Plan{Schema: r.tfSchema, Raw: build("us")},

@@ -119,6 +119,20 @@ func TestAccOnChange_rejectAndReplace(t *testing.T) {
 				ExpectError: regexp.MustCompile(fmt.Sprintf(rejected.String(), `settings\.tier`)),
 			},
 			{
+				// Removing the nested object sets settings.tier to null: also a change.
+				PreConfig: assertNoWrites,
+				Config: `
+provider "openapi" {}
+
+resource "openapi_server" "s" {
+  name   = "a"
+  region = "eu"
+  zone   = "z1"
+}
+`,
+				ExpectError: regexp.MustCompile(fmt.Sprintf(rejected.String(), `settings\.tier`)),
+			},
+			{
 				// Mutable attributes still update in place.
 				PreConfig: assertNoWrites,
 				Config:    serverConfig("b", "eu", "z1", "gold", "n2"),

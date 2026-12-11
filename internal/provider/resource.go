@@ -281,9 +281,7 @@ func (self *DynamicResource) Update(
 
 	// x-tf-on-change: error, for a value that was unknown at plan time.
 	if rejected := rejectedChanges(self.spec.Fields, plan.Attributes(), state.Attributes(), path.Empty()); len(rejected) > 0 {
-		for _, p := range rejected {
-			resp.Diagnostics.AddAttributeError(p, "Immutable Attribute Cannot Change", rejectChangeDetail(p, true))
-		}
+		addRejections(rejected, true, &resp.Diagnostics)
 		return
 	}
 
