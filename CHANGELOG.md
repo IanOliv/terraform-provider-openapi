@@ -43,6 +43,23 @@
   A spec now fails at startup only when a new nested type collides with an existing name (the
   message names the nested path and suggests `x-tf-name` or `x-tf-exclude`) or when an extension
   on the nested paths is invalid
+* Add authentication from the OpenAPI 3 security model: the provider attribute `credentials`
+  (sensitive map keyed by `components.securitySchemes` name) supplies HTTP bearer, HTTP basic
+  (`user:password`) and API key credentials (header, query parameter or cookie); each request
+  carries the first satisfiable alternative of its operation's `security` requirement (AND within
+  an alternative, OR across alternatives, operation-level overrides, `security: []` and `{}`
+  honoured), and an unsatisfiable requirement fails before the request. Without any credential,
+  `token` keeps being sent as a bearer token on every request and the spec's security is ignored.
+  Fallbacks `OPENAPI_CREDENTIAL_<NAME>`, or `OPENAPI_<SERVICE>_CREDENTIAL_<NAME>` in manifest
+  mode. See [docs/guides/authentication.md](docs/guides/authentication.md) and
+  [ADR 0015](docs/architecture/decisions/0015-authentication-security-schemes-headers-user-agent.md)
+* Add the provider attribute `headers` (sensitive map) for `in: header` parameters, sent only on
+  the operations that declare them; once any header is configured, a missing required header
+  fails before the request. Fallbacks `OPENAPI_HEADER_<NAME>`, or
+  `OPENAPI_<SERVICE>_HEADER_<NAME>` in manifest mode
+* Send `User-Agent: terraform-provider-openapi/<version>` on every request
+* Reject `x-terraform-refresh-token-url`, OAuth2 and OpenID Connect flows: tokens are obtained
+  outside the provider and passed through `token` or `credentials` (ADR 0015)
 
 ### Fix and enhancements
 
@@ -57,7 +74,11 @@
 * Redact the same keys case-insensitively in API call logs, including nested header-like values
   such as `Authorization` and `Set-Cookie`
 * Refuse a second, different provider configuration in one provider process (debug or reattach
-  sessions) instead of silently routing every resource to the last configured endpoint
+  sessions) instead of silently routing every resource to the last configured endpoint; a
+  configuration differing only in `credentials` or `headers` counts as different
+* Remove every configured credential and header value (and the basic password and its base64
+  form) from API error bodies, transport errors and API call logs, and redact query string API
+  keys from every URL in an error or a log
 * Return an error diagnostic instead of panicking when a CRUD or import operation runs without
   a configured API client
 * Fail at startup with an explicit message when `x-primary-key` is not a string, names no

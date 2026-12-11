@@ -61,13 +61,21 @@ services:
 | `OPENAPI_<SERVICE>_URL` | Fallback for `url` of a provider bound to `<service>` |
 | `OPENAPI_<SERVICE>_TOKEN` | Fallback for `token` |
 | `OPENAPI_<SERVICE>_INSECURE` | Fallback for `insecure` (`true` to skip TLS verification) |
+| `OPENAPI_<SERVICE>_CREDENTIAL_<NAME>` | Fallback for the `credentials` key `<NAME>`, a security scheme of the service's spec |
+| `OPENAPI_<SERVICE>_HEADER_<NAME>` | Fallback for the `headers` key `<NAME>`, a header parameter of the service's spec |
 | `OPENAPI_PREFIX`, `OPENAPI_UNTYPED_MODE`, `OPENAPI_OK_LOG_LEVEL`, `OPENAPI_KO_LOG_LEVEL` | Global, as in single-spec mode |
 
 `<SERVICE>` is the service name in upper case: service `my_api` reads `OPENAPI_MY_API_URL`.
 Values in the provider block win over the environment.
 
-The global `OPENAPI_URL`, `OPENAPI_TOKEN` and `OPENAPI_INSECURE` are **not read** in manifest
-mode. A single global token would otherwise reach every service's endpoint.
+The global `OPENAPI_URL`, `OPENAPI_TOKEN`, `OPENAPI_INSECURE`, `OPENAPI_CREDENTIAL_<NAME>` and
+`OPENAPI_HEADER_<NAME>` are **not read** in manifest mode. A single global credential would
+otherwise reach every service's endpoint.
+
+`<NAME>` is the scheme or header name in upper case with every character other than `A-Z` and
+`0-9` replaced by `_`. Scheme and header names are resolved against the bound service's spec
+only: a `credentials` or `headers` key of another service is an error. See
+[authentication.md](authentication.md).
 
 
 ## Type names
@@ -180,6 +188,7 @@ a `service` attribute, empty in single-spec mode. See
 | `service` set in single-spec mode | Provider configure | `Service Not Supported Without a Manifest` |
 | Resource or data source used through an alias of another service | Resource configure, before any request | `Resource Bound to Another Service` / `Data Source Bound to Another Service`, naming the type, both services and the `provider = openapi.<alias>` fix |
 | No URL | Provider configure | `Missing OpenAPI API URL`, naming `OPENAPI_<SERVICE>_URL` |
+| `credentials` or `headers` key unknown to the bound service's spec | Provider configure | `Unknown Security Scheme` / `Undeclared Header`, listing the names of that service |
 | Several provider configurations in one provider process | Provider configure | `Provider Process Already Configured` |
 
 API error bodies in diagnostics are redacted (sensitive JSON keys and the configured token) and

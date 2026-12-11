@@ -21,8 +21,11 @@ resource and data source, with support for custom extensions (`x-immutable`, `x-
 | `OPENAPI_MANIFEST` | one of | Path or HTTPS URL to a service manifest (manifest mode); see [below](#multiple-apis-service-manifest) |
 | `OPENAPI_URL` | yes* | Base URL of the API (e.g. `https://api.example.com/v1`) |
 | `OPENAPI_TOKEN` | no | Bearer token sent as `Authorization: Bearer …` |
+| `OPENAPI_CREDENTIAL_<NAME>` | no | Credential of security scheme `<NAME>`; see [authentication.md](guides/authentication.md) |
+| `OPENAPI_HEADER_<NAME>` | no | Value of header parameter `<NAME>`; see [authentication.md](guides/authentication.md) |
 | `OPENAPI_INSECURE` | no | Set to `true` to skip TLS certificate verification |
-| `OPENAPI_<SERVICE>_URL` / `_TOKEN` / `_INSECURE` | manifest mode | Per-service replacements of the three variables above |
+| `OPENAPI_<SERVICE>_URL` / `_TOKEN` / `_INSECURE` | manifest mode | Per-service replacements of `OPENAPI_URL`, `OPENAPI_TOKEN` and `OPENAPI_INSECURE` |
+| `OPENAPI_<SERVICE>_CREDENTIAL_<NAME>` / `_HEADER_<NAME>` | manifest mode | Per-service replacements of the credential and header variables |
 | `OPENAPI_PREFIX` | no | Resource type name prefix (default `openapi` -> `openapi_<name>`) |
 | `OPENAPI_UNTYPED_MODE` | no | How fields with no OAS type are handled (default `json`; see [typing.md](guides/typing.md)) |
 | `OPENAPI_OK_LOG_LEVEL` | no | Log level for successful API calls (default `TRACE`) |
@@ -30,7 +33,9 @@ resource and data source, with support for custom extensions (`x-immutable`, `x-
 
 Set exactly one of `OPENAPI_SPEC` and `OPENAPI_MANIFEST`; setting both or neither stops the
 provider at startup. \*Unless `url` is set in the provider block. In manifest mode
-`OPENAPI_URL`, `OPENAPI_TOKEN` and `OPENAPI_INSECURE` are ignored.
+`OPENAPI_URL`, `OPENAPI_TOKEN`, `OPENAPI_INSECURE`, `OPENAPI_CREDENTIAL_*` and `OPENAPI_HEADER_*`
+are ignored. `<NAME>` is the scheme or header name in upper case with every character other than
+`A-Z` and `0-9` replaced by `_`.
 
 
 ## Provider configuration
@@ -46,6 +51,43 @@ provider "openapi" {
 ```
 
 All attributes are optional in the provider block if the corresponding environment variable is set.
+
+| Attribute | Type | Environment fallback | Description |
+|---|---|---|---|
+| `url` | string | `OPENAPI_URL` | Base URL of the API |
+| `token` | string, sensitive | `OPENAPI_TOKEN` | Bearer token; sent on every request unless a credential is configured |
+| `credentials` | map of string, sensitive | `OPENAPI_CREDENTIAL_<NAME>` per key | Credentials by security scheme name; selects authentication per operation from the spec |
+| `headers` | map of string, sensitive | `OPENAPI_HEADER_<NAME>` per key | Values of `in: header` parameters, sent only on declaring operations |
+| `insecure` | bool | `OPENAPI_INSECURE` | Skip TLS verification |
+| `service` | string | — | Manifest service this configuration is bound to |
+| `prefix` | string | `OPENAPI_PREFIX` | Must match the registered prefix |
+| `untyped_mode` | string | `OPENAPI_UNTYPED_MODE` | Must match the registered mode |
+| `ok_api_calls_log_level` / `ko_api_calls_log_level` | string | `OPENAPI_OK_LOG_LEVEL` / `OPENAPI_KO_LOG_LEVEL` | API call log levels |
+
+In manifest mode the fallbacks are `OPENAPI_<SERVICE>_…` for `url`, `token`, `insecure`,
+`credentials` and `headers`.
+
+### Authentication
+
+Without `credentials`, `token` is sent as `Authorization: Bearer` on every request, as in earlier
+versions. With at least one credential, each request carries what the OpenAPI `security`
+requirement of its operation selects: HTTP bearer, HTTP basic, or an API key in a header, query
+parameter or cookie, with AND/OR alternatives and per-operation overrides. `headers` fills
+`in: header` parameters. Every request sends `User-Agent: terraform-provider-openapi/<version>`.
+
+```hcl
+provider "openapi" {
+  credentials = {
+    bearerAuth = var.api_token     # components.securitySchemes.bearerAuth (http bearer)
+    basicAuth  = "svc:${var.pw}"   # http basic: user:password
+  }
+  headers = {
+    "X-Tenant" = "acme"            # an `in: header` parameter of some operations
+  }
+}
+```
+
+See [authentication.md](guides/authentication.md).
 
 `service` binds the configuration to a service of the manifest; it is rejected in single-spec
 mode. See [Multiple APIs](#multiple-apis-service-manifest).

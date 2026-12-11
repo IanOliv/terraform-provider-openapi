@@ -18,3 +18,4 @@ See [documenting architecture decisions](https://cognitect.com/blog/2011/11/15/d
 | [0012](0012-multi-spec-manifest-engine.md) | Multi-spec manifest engine | Accepted |
 | [0013](0013-discovery-controls.md) | Discovery controls: in-spec extensions over a generator configuration file | Accepted |
 | [0014](0014-nested-resources-and-composite-identity.md) | Nested resources and composite identity | Accepted |
+| [0015](0015-authentication-security-schemes-headers-user-agent.md) | Authentication from OpenAPI security schemes, request headers and user agent | Accepted |

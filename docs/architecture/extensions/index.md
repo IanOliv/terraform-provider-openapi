@@ -36,10 +36,15 @@ In summary, extensions fall into two categories:
 | Array field whose elements must be distinct (standard OAS keyword, not an extension) | `uniqueItems: true`, see [`x-unordered`](implemented/x-unordered.md) | field | implemented | — | OAS3 / JSON Schema |
 | Field value is redacted in plan and state | [`x-sensitive`](implemented/x-sensitive.md) | field | implemented | `x-terraform-sensitive` | No prior art found; name heuristics widely used instead |
 | Override the Terraform attribute name of a property | [`x-tf-field-name`](implemented/x-tf-field-name.md) | field | implemented | `x-terraform-field-name` | — |
-| Refresh token exchange flow | [`x-terraform-refresh-token-url`](undecided/x-terraform-refresh-token-url.md) | security | undecided | `x-terraform-refresh-token-url` | — |
+| ~~Refresh token exchange flow~~ | [`x-terraform-refresh-token-url`](rejected/x-terraform-refresh-token-url.md) | security | rejected | `x-terraform-refresh-token-url` | Tokens obtained outside the provider; see [ADR 0015](../decisions/0015-authentication-security-schemes-headers-user-agent.md) |
 | ~~Bearer token formatting~~ | [`x-terraform-authentication-scheme-bearer`](rejected/x-terraform-authentication-scheme-bearer.md) | security | rejected | `x-terraform-authentication-scheme-bearer` | OAS3 `http/bearer` scheme is the standard |
 | ~~Multi-region base URL parameterisation~~ | [`x-terraform-provider-multiregion-fqdn`](rejected/x-terraform-provider-multiregion-fqdn.md) | provider | rejected | `x-terraform-provider-multiregion-fqdn` + companions | Terraform provider aliases |
 
 Sorted by scope (schema, resource, operation, field, security, provider), then alphabetically.
+
+Authentication and request headers need no extension: the provider reads the standard OpenAPI 3
+`components.securitySchemes`, `security` and `in: header` parameters; see
+[ADR 0015](../decisions/0015-authentication-security-schemes-headers-user-agent.md) and
+[authentication.md](../../guides/authentication.md).
 
 [#2720]: https://github.com/OAI/OpenAPI-Specification/issues/2720
