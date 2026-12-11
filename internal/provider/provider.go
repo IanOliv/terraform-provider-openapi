@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -33,6 +34,16 @@ type OpenAPIProvider struct {
 	untypedMode UntypedFieldMode // how untyped OAS fields are exposed
 	catalog     *catalog         // ordered union of every registered resource
 	getenv      func(string) string
+
+	// mu guards configured, the settings of the first Configure call of this instance.
+	mu         sync.Mutex
+	configured *clientSettings
+}
+
+// clientSettings are the resolved settings one provider configuration builds its client from.
+type clientSettings struct {
+	service, url, token, okLevel, koLevel string
+	insecure                              bool
 }
 
 type OpenAPIProviderModel struct {
@@ -218,6 +229,23 @@ func (self *OpenAPIProvider) Configure(
 		koLevel = config.KOLevel.ValueString()
 	}
 
+	settings := clientSettings{
+		service: service, url: url, token: token, okLevel: okLevel, koLevel: koLevel,
+		insecure: insecure,
+	}
+	if !self.claim(settings) {
+		resp.Diagnostics.AddError(
+			"Provider Process Already Configured",
+			fmt.Sprintf(
+				"This provider process was already configured by another provider "+
+					"configuration (service %q); this one requests service %q. Terraform "+
+					"normally starts one provider process per provider configuration. Several "+
+					"configurations sharing one process, as in a debug or reattach session, "+
+					"cannot be routed safely, so this configuration is refused.",
+				self.configuredService(), service))
+		return
+	}
+
 	tflog.Debug(ctx, "Creating OpenAPI client", map[string]any{
 		"url":      spec.RedactURL(url),
 		"insecure": insecure,
@@ -234,6 +262,30 @@ func (self *OpenAPIProvider) Configure(
 	binding := &serviceBinding{Service: service, Client: client}
 	resp.ResourceData = binding
 	resp.DataSourceData = binding
+}
+
+// claim records the settings of the first Configure call and reports whether settings match
+// them. One provider process serves one provider configuration: a second, different
+// configuration in the same process would make every resource use whichever client was
+// configured last, so it is refused.
+func (self *OpenAPIProvider) claim(settings clientSettings) bool {
+	self.mu.Lock()
+	defer self.mu.Unlock()
+	if self.configured == nil {
+		self.configured = &settings
+		return true
+	}
+	return *self.configured == settings
+}
+
+// configuredService returns the service of the first Configure call.
+func (self *OpenAPIProvider) configuredService() string {
+	self.mu.Lock()
+	defer self.mu.Unlock()
+	if self.configured == nil {
+		return ""
+	}
+	return self.configured.service
 }
 
 // resolveService returns the service this provider configuration is bound to. In legacy mode it

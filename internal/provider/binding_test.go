@@ -282,6 +282,8 @@ func TestConfigure_ManifestPerServiceEnvFallbacks(t *testing.T) {
 		compute.Client.token != computeToken || compute.Client.insecure {
 		t.Errorf("compute binding: host=%q insecure=%v", compute.Client.host, compute.Client.insecure)
 	}
+	// One provider process per provider configuration, as Terraform runs it.
+	p = newTestProvider(t, env)
 	network := bindingOf(t, configureProvider(t, p, map[string]tftypes.Value{"service": str("network")}))
 	if network.Service != "network" || network.Client.host != "http://network.invalid" ||
 		network.Client.token != networkToken || !network.Client.insecure {
@@ -292,6 +294,7 @@ func TestConfigure_ManifestPerServiceEnvFallbacks(t *testing.T) {
 	}
 
 	// HCL values still win over the per-service environment.
+	p = newTestProvider(t, env)
 	hcl := bindingOf(t, configureProvider(t, p, map[string]tftypes.Value{
 		"service": str("network"),
 		"url":     str("http://hcl.invalid"),
@@ -691,4 +694,34 @@ func TestConfigure_LogsRedactedURL(t *testing.T) {
 		t.Errorf("log does not contain the redacted URL: %s", logs)
 	}
 	assertNoSecrets(t, logs, "pw-secret", "query-secret", "frag-secret", computeToken)
+}
+
+func TestConfigure_SecondDifferentConfigurationRefused(t *testing.T) {
+	env := map[string]string{
+		"OPENAPI_MANIFEST":      fixture("manifest_two.yaml"),
+		"OPENAPI_COMPUTE_URL":   "http://compute.invalid",
+		"OPENAPI_COMPUTE_TOKEN": computeToken,
+		"OPENAPI_NETWORK_URL":   "http://network.invalid",
+		"OPENAPI_NETWORK_TOKEN": networkToken,
+	}
+	p := newTestProvider(t, env)
+	compute := map[string]tftypes.Value{"service": str("compute")}
+	bindingOf(t, configureProvider(t, p, compute))
+	// The same configuration again is harmless.
+	bindingOf(t, configureProvider(t, p, compute))
+
+	for name, attrs := range map[string]map[string]tftypes.Value{
+		"other service":       {"service": str("network")},
+		"same service, url":   {"service": str("compute"), "url": str("http://prod.invalid")},
+		"same service, token": {"service": str("compute"), "token": str("other-token")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			resp := configureProvider(t, p, attrs)
+			text := diagText(resp.Diagnostics)
+			if !strings.Contains(text, "Provider Process Already Configured") || resp.ResourceData != nil {
+				t.Fatalf("expected refusal, got %s", text)
+			}
+			assertNoSecrets(t, text, computeToken, networkToken, "other-token", ".invalid")
+		})
+	}
 }
