@@ -1,6 +1,8 @@
 package spec
 
 import (
+	"sort"
+
 	"github.com/pb33f/libopenapi"
 	"github.com/pb33f/libopenapi/datamodel/high/base"
 	v3high "github.com/pb33f/libopenapi/datamodel/high/v3"
@@ -18,7 +20,8 @@ type resourceGroup struct {
 }
 
 // DiscoverResources walks the OAS3 paths and returns a ResourceSpec for each detected resource
-// (collection + item path pair with a readable item schema).
+// (collection + item path pair with a readable item schema). The result is sorted by SingularName,
+// then by ItemPath, so the order never depends on map iteration.
 func DiscoverResources(model *libopenapi.DocumentModel[v3high.Document]) []*ResourceSpec {
 	if model == nil || model.Model.Paths == nil {
 		return nil
@@ -57,6 +60,12 @@ func DiscoverResources(model *libopenapi.DocumentModel[v3high.Document]) []*Reso
 			specs = append(specs, spec)
 		}
 	}
+	sort.SliceStable(specs, func(i, j int) bool {
+		if specs[i].SingularName != specs[j].SingularName {
+			return specs[i].SingularName < specs[j].SingularName
+		}
+		return specs[i].ItemPath < specs[j].ItemPath
+	})
 	return specs
 }
 

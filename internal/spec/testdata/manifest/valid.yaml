@@ -1,0 +1,10 @@
+version: "1.0"
+services:
+  network:
+    spec: ./schemas/network.yaml
+    prefix: net
+  compute:
+    spec: schemas/compute.yaml
+  legacy:
+    spec: schemas/compute.yaml
+    prefix: ""

@@ -1,0 +1,133 @@
+openapi: "3.0.3"
+info:
+  title: Ordering
+  version: "1"
+paths:
+  /api/zebras/:
+    post:
+      responses:
+        "201":
+          description: Created
+  /api/zebras/{id}/:
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+  /api/apples/:
+    post:
+      responses:
+        "201":
+          description: Created
+  /api/apples/{id}/:
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+  /api/mangoes/:
+    post:
+      responses:
+        "201":
+          description: Created
+  /api/mangoes/{id}/:
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+  /api/bananas/:
+    post:
+      responses:
+        "201":
+          description: Created
+  /api/bananas/{id}/:
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+  /api/kiwis/:
+    post:
+      responses:
+        "201":
+          description: Created
+  /api/kiwis/{id}/:
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+  /api/cherries/:
+    post:
+      responses:
+        "201":
+          description: Created
+  /api/cherries/{id}/:
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+  /api/dates/:
+    post:
+      responses:
+        "201":
+          description: Created
+  /api/dates/{id}/:
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+  /api/figs/:
+    post:
+      responses:
+        "201":
+          description: Created
+  /api/figs/{id}/:
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string

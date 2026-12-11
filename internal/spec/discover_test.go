@@ -2,6 +2,7 @@ package spec
 
 import (
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -491,4 +492,20 @@ func TestDiscoverResources_Validation(t *testing.T) {
 			t.Errorf("state: Computed=%v Writable=%v, want true/false", f.Computed, f.Writable)
 		}
 	})
+}
+
+// --- DiscoverResources ordering ------------------------------------------------------------------
+
+func TestDiscoverResources_SortedBySingularNameAcrossRuns(t *testing.T) {
+	want := "apple,banana,cherry,date,fig,kiwi,mango,zebra"
+	for range 30 {
+		specs := DiscoverResources(mustParseFixture(t, "ordering.yaml"))
+		names := make([]string, 0, len(specs))
+		for _, s := range specs {
+			names = append(names, s.SingularName)
+		}
+		if got := strings.Join(names, ","); got != want {
+			t.Fatalf("order = %s, want %s", got, want)
+		}
+	}
 }

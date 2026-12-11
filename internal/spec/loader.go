@@ -17,6 +17,11 @@ func LoadModel(source string) (*libopenapi.DocumentModel[v3high.Document], error
 	if err != nil {
 		return nil, err
 	}
+	return buildModel(data)
+}
+
+// buildModel parses raw spec bytes into an OpenAPI 3 document model.
+func buildModel(data []byte) (*libopenapi.DocumentModel[v3high.Document], error) {
 	doc, err := libopenapi.NewDocument(data)
 	if err != nil {
 		return nil, fmt.Errorf("parsing spec: %w", err)
