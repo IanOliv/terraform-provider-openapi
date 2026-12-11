@@ -45,7 +45,8 @@ resources have.
 * **Resolution order**: `x-primary-key`, else the property whose automatic attribute name is
   `id`, else no identity.
 * **Startup errors** (a `*spec.DiscoveryError` naming the resource and item path): the value is
-  not a string (an integer, a mapping, a sequence), is empty, contains `{` or `}`, names no
+  not a string (an integer, a mapping, a sequence), is empty, contains `{` or `}` (until ADR
+  0014, see the note below), names no
   property, or names a property whose type is not `string` or `integer` (`number`, `boolean`,
   `object`, `array` and untyped properties are rejected). Excluded resources are not checked.
 * **Attribute**: the identity keeps its normal attribute name, including `x-tf-field-name`. In
@@ -68,6 +69,14 @@ resources have.
   behaviour it had: it is registered, create succeeds, and read, update, delete and import fail
   with a missing-ID error naming the resource. It is not turned into a startup error, so specs
   that load today keep loading.
+
+### Note (2026-12-11, later the same day)
+
+The braces format string is implemented by
+[ADR 0014](0014-nested-resources-and-composite-identity.md): its placeholders are the parent path
+parameters of a nested resource plus one placeholder naming the identity property, and it defines
+the import ID format. `"{slug}"` on a flat resource is the single-field form. The
+single-field rules above are unchanged.
 
 **Kept bare** because a primary key is an API-intrinsic concept meaningful to any spec consumer,
 not only to this provider.

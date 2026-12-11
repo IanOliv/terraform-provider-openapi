@@ -5,7 +5,8 @@ Date: 2026-12-11
 
 ## Status
 
-Accepted
+Accepted. Amended by [ADR 0014](0014-nested-resources-and-composite-identity.md) on 2026-12-11:
+nested collection and item paths now form nested resources, and the identity follows ADR 0008.
 
 
 ## Context
