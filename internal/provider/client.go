@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -79,6 +80,9 @@ func newClient(o clientOptions) (*Client, error) {
 	if o.token != "" && !auth.specDriven() {
 		rc.SetAuthToken(o.token)
 	}
+	if auth.active() {
+		rc.SetRedirectPolicy(resty.RedirectPolicyFunc(sameOriginRedirects))
+	}
 
 	return &Client{
 		host:      o.host,
@@ -91,6 +95,35 @@ func newClient(o clientOptions) (*Client, error) {
 		secrets:   auth.secrets(),
 		queryKeys: auth.queryRedaction(),
 	}, nil
+}
+
+// maxRedirects matches the limit of the Go HTTP client used when no policy is set.
+const maxRedirects = 10
+
+// errRedirectRefused is returned for a redirect to another origin while credentials or headers
+// are configured. It names no URL.
+var errRedirectRefused = errors.New("the API answered with a redirect to another origin " +
+	"(scheme, host or port), or from https to http; it was refused because configured " +
+	"credentials and headers are only sent to the configured API URL. Set url to the final " +
+	"API location")
+
+// sameOriginRedirects follows redirects that keep the scheme, host and port of the first
+// request, and drops the Referer header, which would repeat a query string API key. The Go
+// client strips only Authorization and Cookie when the host changes, so API keys in other headers
+// and configured headers would otherwise reach another origin.
+func sameOriginRedirects(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxRedirects {
+		return fmt.Errorf("stopped after %d redirects", maxRedirects)
+	}
+	if len(via) == 0 {
+		return nil
+	}
+	first := via[0].URL
+	if !strings.EqualFold(req.URL.Scheme, first.Scheme) || !strings.EqualFold(req.URL.Host, first.Host) {
+		return errRedirectRefused
+	}
+	req.Header.Del("Referer")
+	return nil
 }
 
 // requestAuth selects what a request of the named operation carries, from the operations the
@@ -137,6 +170,9 @@ func (self *redactedError) Unwrap() error { return self.err }
 func (self *Client) sanitize(err error) error {
 	if err == nil {
 		return nil
+	}
+	if errors.Is(err, errRedirectRefused) {
+		return errRedirectRefused // the transport error would quote the redirect URL
 	}
 	msg := err.Error()
 	if clean := self.scrub(msg); clean != msg {
