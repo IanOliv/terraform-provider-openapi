@@ -29,13 +29,24 @@ collection `post`), and the service prefix of a manifest applies as usual:
 
 ## Parent attributes
 
-Every path parameter before the last one is a parent. It becomes a required attribute named after
-the parameter; changing it replaces the resource.
+Every path parameter before the last one is a parent. It becomes a required string attribute;
+changing it replaces the resource. The attribute is never sent to the API and never read from it:
+its value is the one in your configuration or import ID.
 
-* When the item schema has a property with the parameter's name, that property is the attribute.
-  It keeps its type (`string` or `integer`) and is read from API responses.
-* Otherwise the provider adds a string attribute that is never sent to the API and never read
-  from it: its value is the one in your configuration or import ID.
+* It is named after the parameter in snake_case: `{project}` gives `project`, `{projectId}`
+  gives `project_id`.
+* When that name is already an attribute of the resource, or is reserved (`timeouts`, `items`,
+  a Terraform meta-argument), it is `parent_<name>`. A property of the item schema with the
+  same name is never used as the parent: it describes the child. For
+  `/orgs/{name}/teams/{slug}/`, where a team has its own `name`, the parent is `parent_name`:
+
+  ```hcl
+  resource "openapi_org_team" "core" {
+    parent_name = openapi_org.acme.name   # selects /orgs/acme/teams/
+    slug        = "core"
+    name        = "Core team"             # the team's own name, sent in the body
+  }
+  ```
 
 Reference the parent resource so Terraform creates and destroys in the right order.
 
@@ -44,7 +55,7 @@ Reference the parent resource so Terraform creates and destroys in the right ord
 
 The last path parameter is filled by the identity of the resource: the property named by
 [`x-primary-key`](../architecture/extensions/implemented/x-primary-key.md), else the property
-`id`. A nested resource with neither stops the provider at startup. See
+`id`. A nested resource with neither is not registered (a warning is logged). See
 [primary-key.md](primary-key.md).
 
 
@@ -121,7 +132,7 @@ resource "openapi_project" "p" {
 }
 
 resource "openapi_project_variable" "mode" {
-  project = openapi_project.p.id   # synthetic attribute: Variable has no project property
+  project = openapi_project.p.id   # parent attribute
   key     = "APP:MODE"
   value   = "prod"
 }
@@ -155,7 +166,7 @@ Each separator is matched at its first occurrence, so `1:APP:MODE` gives project
 
 ```hcl
 resource "openapi_project_environment" "e" {
-  project = openapi_project.p.id
+  project = openapi_project.p.id   # Environment has no project property
   name    = "staging"
 }
 
@@ -174,24 +185,32 @@ terraform import openapi_project_environment_secret.s 1/2/3
 ```
 
 
-## Errors
+## Errors and skipped resources
 
-At startup, with a message naming the resource and its item path:
+An extension written in the spec that cannot be honoured stops the provider at startup, with a
+message naming the resource and its item path: an invalid `x-primary-key` (not a string, no such
+property, wrong type, names a parent, or a malformed format: a missing parent, a repeated
+placeholder, two non-parent placeholders, leading or trailing text, no separator between two
+placeholders), or an invalid `x-tf-name`, `x-tf-exclude` or `x-tf-field-name`. A type name that
+collides with another resource also stops it; the message names the nested path and suggests
+`x-tf-name` or `x-tf-exclude`.
 
-* the nested item schema has no `x-primary-key` and no `id`;
-* the collection path declares other parent parameters than the item path, or a flat collection
-  path has the same segments but no parent parameters;
-* a parent parameter is named like the identity property, appears twice, maps to a property that
-  is not a `string` or `integer`, or needs an attribute name that is invalid, reserved
-  (`timeouts`, `items`, meta-arguments) or already taken;
-* a braces `x-primary-key` misses a parent, repeats a placeholder, has two non-parent
-  placeholders, starts or ends with text, or has no separator between two placeholders.
+A nested resource that only its paths and schema make impossible is not registered, and the
+provider logs a `[WARN]` line with the reason, so specs that loaded before keep loading:
+
+* no `x-primary-key` and no `id` property, or an `id` that is not a `string` or `integer`;
+* a collection path with other parent parameters than the item path, a flat collection path
+  with the same segments, two nested paths for one role, or a parameter repeated in the item
+  path;
+* two properties with the same automatic attribute name;
+* a parent attribute whose name and `parent_` fallback are both unusable.
 
 Before any request:
 
-* an import ID that does not match the format, has an empty value, a value with `/`, or a
-  non-integer value for an integer parent property;
-* an empty parent or identity value, or one containing `/`.
+* an import ID that does not match the format, has an empty value or a value with `/`; the
+  message states the expected format and never repeats the ID;
+* an empty parent or identity value, or one containing `/`. Every value of a nested resource is
+  URL-path-escaped. Flat resources keep placing their identity in the path as is, as before.
 
 
 ## Not supported

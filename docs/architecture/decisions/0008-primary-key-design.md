@@ -61,6 +61,12 @@ resources have.
 * **Use**: the identity value is substituted for the last parameter of the item path for read,
   update and delete, and `terraform import <address> <value>` writes it to the identity
   attribute. It is stripped from update bodies, and from create bodies when it is not writable.
+* **Create response** (amended 2026-12-11 after review): when the response to a create omits a
+  user-set identity (a writable property declared by `x-primary-key`), the planned value is
+  used. When a resource has an identity property and it is still missing after create, the
+  create fails with an error saying the object was created at the collection path but its
+  identity is unknown, so it must be found and removed or imported by hand. Flat resources
+  without any identity property keep their behaviour.
 * **`id` when it is not the identity**: an ordinary attribute with its API type. With
   `x-primary-key` set, the ADR 0013 rules that reserve the attribute name `id` do not apply: the
   `id` property may be renamed and another property may be renamed to `id`. Without the

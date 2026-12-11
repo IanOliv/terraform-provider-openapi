@@ -94,6 +94,10 @@ resource "openapi_team" "core" {
 terraform import openapi_team.core core
 ```
 
+If the create response omits a slug the client chose, the planned slug is kept. If an identity is
+still missing after a create, for example a server-assigned serial absent from the response, the
+apply fails with a message that the object was created but cannot be tracked.
+
 A read-only identity, such as a serial the server assigns, is computed and stable across plans,
 exactly like `id`. The property must be a `string` or an `integer`; anything else, a missing
 property or a non-string value stops the provider at startup with a message naming the resource.

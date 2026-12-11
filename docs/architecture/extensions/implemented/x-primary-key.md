@@ -36,12 +36,16 @@ Behaviour:
 * A read-only identity is computed and kept stable across plans, like `id`.
 * A writable identity is set in the configuration: required when the property is required,
   otherwise optional and computed. Changing it replaces the resource. Update requests never carry
-  it. An integer identity is sent as a JSON integer.
+  it. An integer identity is sent as a JSON integer. When the create response omits it, the
+  planned value is kept.
+* When an identity is still missing after a create, the create fails with a message that the
+  object was created at the collection path but cannot be tracked.
 * A property named `id` that is not the identity is an ordinary attribute. With the extension set,
   `id` may be renamed and another property may take the name `id`.
 * A format string is also the `terraform import` ID format: `"{project}:{key}"` imports with
   `12:MY_VAR`. Each separator is matched at its first occurrence; every value must be non-empty
-  and free of `/`. Without a format, a nested resource is imported as `<parents>/<identity>`.
+  and free of `/`. A malformed ID fails with the expected format, never echoing the ID. Without a
+  format, a nested resource is imported as `<parents>/<identity>`.
 
 See [primary-key.md](../../../guides/primary-key.md) and
 [nested-resources.md](../../../guides/nested-resources.md) for walkthroughs.

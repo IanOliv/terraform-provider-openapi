@@ -5,7 +5,11 @@ Date: 2026-12-11
 
 ## Status
 
-Accepted
+Accepted. Revised on 2026-12-11 after review, before release: parents are always synthetic
+attributes (the first version bound them to an item property of the same name, which could
+address the wrong parent), nested shape problems without an explicit extension skip the resource
+instead of stopping the provider, flat resources keep their legacy request paths, and import
+diagnostics no longer echo the ID.
 
 
 ## Context
@@ -22,8 +26,10 @@ Constraints:
 * Flat specs must keep their names, attributes and state; golden files record the discovery
   output of every committed fixture.
 * Unsupported shapes must be explicit startup errors or clean skips, never silent corruption.
-* Credentials and endpoints never appear in diagnostics. Path values are user data, but the
-  provider names the parameter rather than echoing a value.
+* Credentials and endpoints never appear in diagnostics. Path values and import IDs are user data
+  that may be sensitive: the provider names the parameter or the expected format, never a value.
+* Specs that loaded before nested resources existed must keep loading: a nested path problem that
+  no extension asked for cannot stop the provider.
 * Identity by query parameter (`?filter[environment_scope]=*`, as GitLab does) has no OpenAPI
   path template to substitute into and is out of scope.
 
@@ -41,13 +47,14 @@ parameters, each parameter segment being exactly `{name}`.
 | nested collection | `/projects/{project}/variables/` | collection path of a nested resource |
 | nested item | `/projects/{project}/variables/{key}/` | item path of a nested resource |
 | nested collection without item | `/projects/{project}/archive/` | skipped: action, as before |
-| nested item without collection | `/projects/{project}/badges/{id}/` | skipped, unless a flat collection with the same literal segments exists (error below) |
+| nested item without collection | `/projects/{project}/badges/{id}/` | skipped |
 | consecutive parameters | `/a/{x}/{y}/` | skipped |
 | segment mixing text and a parameter, after the first parameter | `/a/{x}/v{n}/` | skipped |
 | parameter first | `/{tenant}/widgets/` | skipped, as before |
 
-Skipped paths were ignored before this decision and still are; turning them into errors would
-stop specs that load today. Their `x-tf-exclude` and `x-tf-name` values are still validated.
+Skipped paths were ignored before this decision and still are. Their `x-tf-exclude` and
+`x-tf-name` values are still validated. The complete list of skips and errors is under
+[Skip or error](#skip-or-error).
 
 The common path prefix never contains a parameter any more. Before, a spec whose every path
 started with `/projects/{project}/` lost `{project}` to the prefix and sent it literally in
@@ -56,8 +63,8 @@ requests; such a spec now yields nested resources.
 ### Grouping and names
 
 * A nested collection path and a nested item path belong together when they have the same full
-  sequence of non-parameter segments (with `-` read as `_`). Two candidates for one role are a
-  startup error, as for flat resources.
+  sequence of non-parameter segments (with `-` read as `_`). Two nested candidates for one role
+  skip the resource; two flat candidates stay a startup error (ADR 0013).
 * The default singular name is every literal run singularised and joined by `_`:
   `/projects/{p}/variables/` gives `project_variable`, data source `project_variables`;
   `/projects/{p}/environments/{e}/secrets/` gives `project_environment_secret`.
@@ -68,41 +75,49 @@ requests; such a spec now yields nested resources.
 
 ### Parent attributes
 
-Every path parameter of the item path except the last is a parent parameter.
+Every path parameter of the item path except the last is a parent parameter. Each one is a
+synthetic attribute: a required string that replaces the resource when it changes, never sent in
+a request body, never read from a response, kept from the plan or state, and set by import.
 
-* If the item schema has a property with the parameter's OAS name, that property is the parent
-  attribute: required and replace-on-change, still read from responses, sent in request bodies
-  only when it is writable. It must be a `string` or `integer`.
-* Otherwise a synthetic required string attribute named after the parameter (snake_case, other
-  characters replaced by `_`) is added with replace-on-change. It is never sent in a request
-  body and never read from a response: its value comes from the plan, the state or the import ID.
-* Startup errors: a synthetic name that is not a valid Terraform name, is reserved (`timeouts`,
-  `items`, Terraform meta-arguments) or is already used by another attribute; a parent property
-  whose attribute is `timeouts` or `items`; a parent parameter named like the identity property;
-  the same parameter twice in the item path.
+A parent never binds to a property of the item schema, even one with the parameter's name. In
+`/orgs/{name}/teams/{slug}/` the team property `name` is the team's name; binding it would send
+requests to `/orgs/<team name>/teams/`. Such a property stays an ordinary attribute.
+
+* The attribute is named after the parameter: snake_case, every character outside `[a-z0-9_]`
+  replaced by `_` (`{projectId}` gives `project_id`).
+* When that name is taken by another attribute of the resource (a property name after
+  `x-tf-field-name`, the identity) or is reserved (`timeouts`, the data source's `items`, a
+  Terraform meta-argument) or invalid, the attribute is `parent_<name>`: `{name}` above gives
+  `parent_name`, and `/projects/{id}/members/{id2}/` with a member property `id` gives
+  `parent_id`.
+* When `parent_<name>` fails too, the resource is skipped.
 
 ### Identity
 
 The leaf parameter is supplied by the identity property, resolved as in ADR 0008: `x-primary-key`,
-else `id`. A nested resource with neither is a startup error naming the parameter and the two
-remedies (`x-primary-key` or `x-tf-exclude`); the flat behaviour of ADR 0008 is unchanged. The
-identity of a nested resource must be a `string` or `integer`, implicit `id` included.
+else `id`. A nested resource with neither is skipped; the flat behaviour of ADR 0008 is
+unchanged. The identity must be a `string` or `integer`: an explicit `x-primary-key` on another
+type stops the provider, an implicit `id` of another type skips the resource.
 
 ### Collection and item path agreement
 
-* The collection path must be the item path without its last segment. A collection path declaring
-  other parameters, or the same ones elsewhere, is a startup error that names the expected path.
-* A nested item path without a nested collection, while a flat collection path has the same
-  literal segments (`/projects/variables/` with `/projects/{project}/variables/{key}/`), is a
-  startup error: the collection lacks the parent parameters.
+The collection path must be the item path without its last segment. A collection path declaring
+other parameters, or the same ones elsewhere, skips the resource, and so does a nested item path
+whose only collection candidate is a flat path with the same literal segments
+(`/projects/variables/` with `/projects/{project}/variables/{key}/`).
 
 ### Request paths
 
-Every request path, flat or nested, is built by substituting parameter values into the template.
-Each value is URL-path-escaped. A missing or empty value, or one containing `/`, is an error
-before any request, naming the parameter, not the value. Nested data sources take each parent as
-a required string argument and resolve the collection path the same way; synthetic parents are
-not item attributes.
+* **Flat resources** keep the substitution they always had: the identity value replaces the
+  item path parameter as is, with no escaping and no check, so existing identities such as
+  `grp%2Fproj`, `x/y` or `a;b,c` produce the same URL as before. Their collection path is used as
+  written.
+* **Nested resources** build every path, collection and item, by substituting every parameter,
+  the leaf included. Each value is URL-path-escaped; a missing or empty value, or one containing
+  `/`, is an error before any request, naming the parameter, not the value.
+
+Nested data sources take each parent as a required string argument, named like the resource
+attribute, and resolve the collection path the same way; parents are not item attributes.
 
 ### Import ID
 
@@ -115,9 +130,33 @@ not item attributes.
 * For a flat resource a format with one placeholder, `"{slug}"`, is the single-field form. A flat
   format with more placeholders is an error: there is no parent to fill them.
 * Parsing is strict: each separator is matched at its first occurrence, so only the last value
-  may contain a separator; every value must be non-empty and free of `/`; an integer parent
-  property must parse as an integer. A malformed ID is an error before any request, quoting the
-  ID and the expected format.
+  may contain a separator; every value must be non-empty and free of `/`. A malformed ID is an
+  error before any request that states the expected format and the failing placeholder, and never
+  echoes the ID or its values.
+
+### Skip or error
+
+A problem caused by an extension the spec author wrote stops the provider at startup with a
+`*spec.DiscoveryError`. A problem that comes only from the shape of the paths and schemas skips
+the nested resource and logs a `[WARN]` line with the reason, so a spec that loaded before keeps
+loading.
+
+| Case | Outcome |
+|---|---|
+| Nested item without a nested collection, with or without a flat collection of the same segments | skip |
+| Two nested paths for the same collection or item role | skip |
+| Collection path with other parent parameters, or the same ones elsewhere | skip |
+| The same parameter twice in the item path | skip |
+| No `x-primary-key` and no `id` property | skip |
+| Implicit `id` that is not a `string` or `integer` | skip |
+| Two properties with the same automatic attribute name | skip |
+| Parent attribute name and its `parent_` fallback both unusable | skip |
+| Consecutive parameters, mixed segments, parameter-first paths, actions | skip (not resources) |
+| `x-primary-key` not a string, empty, naming no property, or of a type other than `string`/`integer` | error |
+| `x-primary-key` naming a parent parameter, or a malformed braces format | error |
+| `x-tf-name` invalid, misplaced or conflicting; `x-tf-exclude` not a boolean | error |
+| `x-tf-field-name` invalid, reserved, or causing an attribute collision | error |
+| Type name collision with another resource or data source (ADR 0012) | error, naming the nested path and suggesting `x-tf-name` or `x-tf-exclude` |
 
 ### Unsupported
 
@@ -129,14 +168,15 @@ paths whose parameters are not whole segments.
 
 * Nested collections become resources and data sources. **Existing providers gain resource and
   data source types** for nested paths that were ignored before; nothing is created until a
-  configuration uses them. A spec where one of those new types collides with an existing name, or
-  whose nested paths violate the rules above, now fails at startup and needs `x-tf-exclude`,
-  `x-tf-name` or a fix to the spec.
-* Flat specs keep their discovery output byte for byte (golden files) and their state.
-* For every resource, identity values are now escaped in request paths and a value containing `/`
-  is rejected before the request; before, such a value was sent raw and could address another
-  path.
-* Synthetic parent attributes are only as correct as the configuration: the API cannot correct
-  them, and an import ID that names the wrong parent fails on the first read.
+  configuration uses them. Only a type name collision with an existing resource, or an invalid
+  extension on the new paths, stops a spec that loaded before; the collision message names the
+  nested path and suggests `x-tf-name` or `x-tf-exclude`.
+* Flat specs keep their discovery output byte for byte (golden files), their state and their
+  request URLs.
+* Parent attributes are only as correct as the configuration: the API cannot correct them, and
+  an import ID that names the wrong parent fails on the first read.
+* A property named like a parent parameter is not the parent; configurations set the parent
+  through its own attribute (`parent_name`), which is explicit but can surprise users who expect
+  the property to be reused.
 * The guide is [nested-resources.md](../../guides/nested-resources.md); the format string is
   documented in [`x-primary-key`](../extensions/implemented/x-primary-key.md).
