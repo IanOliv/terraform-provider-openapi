@@ -296,6 +296,8 @@ func TestDiscoverResources_NestedShapesSkipped(t *testing.T) {
 			"\n                x-primary-key: key", keyProps},
 		{"duplicate parameter", "/projects/{key}/variables/", "/projects/{key}/variables/{key}/",
 			"\n                x-primary-key: value", keyProps},
+		{"two collection candidates", "/projects/{project}/variables/", item,
+			"\n                x-primary-key: key", keyProps + "\n  /projects/{other}/variables/:\n    post:\n      responses: {\"201\": {description: OK}}"},
 		{"parent attribute and fallback both taken", "/projects/{projectId}/variables/",
 			"/projects/{projectId}/variables/{key}/", "\n                x-primary-key: key",
 			keyProps + "\n                  project_id: {type: string}\n                  parent_project_id: {type: string}"},

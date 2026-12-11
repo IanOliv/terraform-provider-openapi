@@ -6,6 +6,7 @@ import (
 	"log"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/pb33f/libopenapi"
 	"github.com/pb33f/libopenapi/datamodel/high/base"
@@ -25,6 +26,8 @@ type resourceGroup struct {
 	defaultName string
 	// nested is the shape of the item path of a nested resource; nil for a flat resource.
 	nested *nestedPath
+	// conflict records two nested paths competing for one role; the group is then skipped.
+	conflict error
 }
 
 // nestedGroupPrefix starts the group key of a nested resource. Flat group keys never contain
@@ -102,6 +105,11 @@ func DiscoverResources(model *libopenapi.DocumentModel[v3high.Document]) ([]*Res
 			if info.hasID {
 				kind = "item"
 			}
+			if strings.HasPrefix(key, nestedGroupPrefix) {
+				g.conflict = &skipError{msg: fmt.Sprintf("paths %q and %q are both the %s path "+
+					"of resource %q", (*slot).path, path, kind, g.defaultName)}
+				continue
+			}
 			return nil, &DiscoveryError{Path: path, Msg: fmt.Sprintf(
 				"paths %q and %q are both the %s path of resource %q; remove or rename one "+
 					"of them, or exclude one resource with %s",
@@ -127,6 +135,10 @@ func DiscoverResources(model *libopenapi.DocumentModel[v3high.Document]) ([]*Res
 			return nil, err
 		}
 		if excluded {
+			continue
+		}
+		if g.conflict != nil {
+			skipNested(g.defaultName, g.conflict)
 			continue
 		}
 		if g.nested != nil && g.listPath == nil {
