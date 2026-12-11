@@ -1,7 +1,9 @@
 package spec
 
 import (
+	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"sort"
 
@@ -127,20 +129,26 @@ func DiscoverResources(model *libopenapi.DocumentModel[v3high.Document]) ([]*Res
 		if excluded {
 			continue
 		}
-		if g.nested != nil {
-			ok, err := checkNestedPaths(g, flatCollections)
-			if err != nil {
-				return nil, err
-			}
-			if !ok {
-				continue
-			}
+		if g.nested != nil && g.listPath == nil {
+			skipNested(g.defaultName, checkNestedCollection(g, flatCollections))
+			continue
 		}
 		singular, err := resolveResourceName(g.defaultName, g)
 		if err != nil {
 			return nil, err
 		}
+		if g.nested != nil {
+			if err := checkNestedPaths(g); err != nil {
+				skipNested(singular, err)
+				continue
+			}
+		}
 		spec, err := buildResourceSpec(name, singular, g)
+		var skip *skipError
+		if errors.As(err, &skip) {
+			skipNested(singular, skip)
+			continue
+		}
 		if err != nil {
 			return nil, &DiscoveryError{Resource: singular, Path: g.itemPath.path, Msg: err.Error()}
 		}
@@ -157,37 +165,48 @@ func DiscoverResources(model *libopenapi.DocumentModel[v3high.Document]) ([]*Res
 	return specs, nil
 }
 
-// checkNestedPaths validates the paths of a nested resource group. It returns false, with no
-// error, when the group has no collection path and no other collection path shares its literal
-// segments: a nested item path alone is not a resource. A collection path that does not declare
-// exactly the parent parameters of the item path, in the same places, is an error.
-func checkNestedPaths(g *resourceGroup, flatCollections map[string]string) (bool, error) {
-	item := g.itemPath.path
-	if g.listPath == nil {
-		if flat, ok := flatCollections[g.nested.seq]; ok {
-			return false, &DiscoveryError{Resource: g.defaultName, Path: item, Msg: fmt.Sprintf(
-				"collection path %q lacks the parent path parameters %s of item path %q; "+
-					"declare the collection below the same parents, as %q, or exclude the "+
-					"resource with %s", flat, braceList(g.nested.params[:len(g.nested.params)-1]),
-				item, collectionOf(item), extExclude)}
-		}
-		return false, nil
+// skipNested logs why a nested resource group is not registered. Shape problems of nested paths
+// that no extension asked for skip the resource instead of failing, so specs that loaded before
+// nested resources existed keep loading; see ADR 0014.
+func skipNested(name string, err error) {
+	if err == nil {
+		return
 	}
+	log.Printf("[WARN] nested resource %q is not registered: %s", name, err)
+}
+
+// checkNestedCollection explains why a nested item path without a nested collection path is not
+// a resource: nil when nothing else shares its literal segments, otherwise the flat collection
+// path that lacks its parent parameters.
+func checkNestedCollection(g *resourceGroup, flatCollections map[string]string) error {
+	item := g.itemPath.path
+	flat, ok := flatCollections[g.nested.seq]
+	if !ok {
+		return nil
+	}
+	return &skipError{msg: fmt.Sprintf("collection path %q lacks the parent path parameters %s "+
+		"of item path %q; declare the collection below the same parents, as %q",
+		flat, braceList(g.nested.params[:len(g.nested.params)-1]), item, collectionOf(item))}
+}
+
+// checkNestedPaths returns a *skipError when the collection path of a nested resource does not
+// declare exactly the parent parameters of its item path in the same places, or when the item
+// path repeats a parameter name.
+func checkNestedPaths(g *resourceGroup) error {
+	item := g.itemPath.path
 	if normalizePath(g.listPath.path) != collectionOf(item) {
-		return false, &DiscoveryError{Resource: g.defaultName, Path: item, Msg: fmt.Sprintf(
-			"collection path %q and item path %q do not declare the same parent path "+
-				"parameters in the same places; the collection path must be %q",
+		return &skipError{msg: fmt.Sprintf("collection path %q and item path %q do not declare "+
+			"the same parent path parameters in the same places; the collection path must be %q",
 			g.listPath.path, item, collectionOf(item))}
 	}
 	params := g.nested.params
 	for i, p := range params {
 		if slices.Contains(params[:i], p) {
-			return false, &DiscoveryError{Resource: g.defaultName, Path: item, Msg: fmt.Sprintf(
-				"path parameter {%s} appears twice in item path %q; every path parameter "+
-					"needs a distinct name", p, item)}
+			return &skipError{msg: fmt.Sprintf("path parameter {%s} appears twice in item path "+
+				"%q; every path parameter needs a distinct name", p, item)}
 		}
 	}
-	return true, nil
+	return nil
 }
 
 // groupExcluded reports whether x-tf-exclude: true is set on the collection or item path item of
@@ -272,6 +291,10 @@ func buildResourceSpec(name, singular string, g *resourceGroup) (*ResourceSpec, 
 		key = decl.property
 	}
 	fields, err := buildKeyedFieldSpecs(itemSchema, name, writeFields, key)
+	var collision *automaticCollisionError
+	if g.nested != nil && errors.As(err, &collision) {
+		return nil, &skipError{msg: err.Error()}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -290,13 +313,13 @@ func buildResourceSpec(name, singular string, g *resourceGroup) (*ResourceSpec, 
 
 	if g.nested != nil {
 		if identity == nil {
-			return nil, fmt.Errorf("no property identifies the resource for the leaf path "+
-				"parameter {%s}: the item schema has no %s and no \"id\" property; declare "+
-				"%s naming the property that holds {%s}, or exclude the resource with %s",
-				rs.IDPathParam, extPrimaryKey, extPrimaryKey, rs.IDPathParam, extExclude)
+			return nil, &skipError{msg: fmt.Sprintf("no property identifies the resource for "+
+				"the leaf path parameter {%s}: the item schema has no %s and no \"id\" "+
+				"property; declare %s naming the property that holds {%s}",
+				rs.IDPathParam, extPrimaryKey, extPrimaryKey, rs.IDPathParam)}
 		}
 		if err := checkIdentityType(identity, "property"); err != nil {
-			return nil, err
+			return nil, &skipError{msg: err.Error()} // an explicit key was checked already
 		}
 		fields, rs.ParentParams, err = bindParents(fields, parents)
 		if err != nil {

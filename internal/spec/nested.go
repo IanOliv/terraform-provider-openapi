@@ -108,62 +108,57 @@ func paramNames(path string) []string {
 	return names
 }
 
-// reservedParentAttrs are attribute names a parent path parameter cannot take: the timeouts
-// block of the resource and the items list of the data source.
+// skipError marks a nested resource that its paths and schema cannot form without an explicit
+// extension. Discovery logs it and skips the resource instead of failing.
+type skipError struct{ msg string }
+
+// Error renders the reason.
+func (self *skipError) Error() string { return self.msg }
+
+// reservedParentAttrs are attribute names a parent path parameter cannot take besides the
+// Terraform meta-arguments: the timeouts block of the resource and the items list of the data
+// source.
 var reservedParentAttrs = []string{"timeouts", "items"}
 
-// bindParents maps each parent path parameter of a nested resource to an attribute. A property of
-// the item schema with the parameter's OAS name becomes that attribute; otherwise a synthetic
-// string attribute named after the parameter is appended to fields. The identity property can
-// never be a parent.
+// parentAttrName converts a path parameter name to an attribute name: snake_case, with every
+// character outside [a-z0-9_] replaced by "_".
+func parentAttrName(param string) string {
+	return strings.Map(func(r rune) rune {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' {
+			return r
+		}
+		return '_'
+	}, toSnakeCase(param))
+}
+
+// bindParents adds one synthetic required string attribute per parent path parameter of a nested
+// resource. Parents never bind to a property of the item schema, even one with the parameter's
+// name: that property describes the child, and its value must never select the parent in a URL.
+// The attribute is named after the parameter; when that name is taken by another attribute or is
+// reserved, it is parent_<name>; when that fails too, the resource is skipped.
 func bindParents(fields []*FieldSpec, parents []string) ([]*FieldSpec, []ParentParam, error) {
-	byOAS := make(map[string]*FieldSpec, len(fields))
-	byName := make(map[string]*FieldSpec, len(fields))
+	taken := make(map[string]bool, len(fields)+len(parents))
 	for _, f := range fields {
-		byOAS[f.OASName] = f
-		byName[f.Name] = f
+		taken[f.Name] = true
+	}
+	usable := func(name string) bool {
+		return attrNameRE.MatchString(name) && !taken[name] &&
+			!slices.Contains(reservedParentAttrs, name) && !slices.Contains(reservedRootNames, name)
 	}
 	var bound []ParentParam
 	for _, p := range parents {
-		if f, ok := byOAS[p]; ok {
-			if f.IsID {
-				return nil, nil, fmt.Errorf("parent path parameter {%s} has the name of the "+
-					"identity property %q; rename the path parameter, for example to {%s_id}, "+
-					"or declare another identity with %s", p, f.OASName, p, extPrimaryKey)
-			}
-			if f.Type != "string" && f.Type != "integer" {
-				return nil, nil, fmt.Errorf("parent path parameter {%s} maps to property %q of "+
-					"type %s; only string and integer properties can hold a path parameter",
-					p, f.OASName, f.Type)
-			}
-			if slices.Contains(reservedParentAttrs, f.Name) {
-				return nil, nil, fmt.Errorf("parent path parameter {%s} maps to attribute %q, "+
-					"which is reserved; set %s on property %q", p, f.Name, extFieldName, f.OASName)
-			}
-			f.PathParam = p
-			bound = append(bound, ParentParam{Param: p, Attr: f.Name})
-			continue
+		base := parentAttrName(p)
+		name := base
+		if !usable(name) {
+			name = "parent_" + base
 		}
-		name := strings.Map(func(r rune) rune {
-			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' {
-				return r
-			}
-			return '_'
-		}, toSnakeCase(p))
-		switch {
-		case !attrNameRE.MatchString(name):
-			return nil, nil, fmt.Errorf("parent path parameter {%s} gives attribute name %q, "+
-				"which is not a valid Terraform name; rename the path parameter", p, name)
-		case slices.Contains(reservedParentAttrs, name) || slices.Contains(reservedRootNames, name):
-			return nil, nil, fmt.Errorf("parent path parameter {%s} gives attribute name %q, "+
-				"which is reserved; rename the path parameter", p, name)
+		if !usable(name) {
+			return nil, nil, &skipError{msg: fmt.Sprintf("parent path parameter {%s} needs an "+
+				"attribute, but %q and %q are both taken, reserved or invalid; rename the path "+
+				"parameter", p, base, name)}
 		}
-		if other, ok := byName[name]; ok {
-			return nil, nil, fmt.Errorf("parent path parameter {%s} needs attribute %q, which "+
-				"property %q already uses; rename the path parameter, or set %s on the "+
-				"property", p, name, other.OASName, extFieldName)
-		}
-		f := &FieldSpec{
+		taken[name] = true
+		fields = append(fields, &FieldSpec{
 			Name:        name,
 			Type:        "string",
 			Writable:    true,
@@ -171,9 +166,7 @@ func bindParents(fields []*FieldSpec, parents []string) ([]*FieldSpec, []ParentP
 			PathParam:   p,
 			Synthetic:   true,
 			Description: fmt.Sprintf("Value of the parent path parameter {%s}.", p),
-		}
-		fields = append(fields, f)
-		byName[name] = f
+		})
 		bound = append(bound, ParentParam{Param: p, Attr: name})
 	}
 	return fields, bound, nil

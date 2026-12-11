@@ -129,13 +129,18 @@ func TestDiscoverResources_Nested(t *testing.T) {
 		t.Errorf("synthetic attributes must follow the properties, last is %q", last.Name)
 	}
 
+	// A property named like a parent parameter stays an ordinary attribute; the parent gets
+	// a synthetic attribute with the parent_ prefix.
 	env := byName["project_environment"]
 	envFields := fieldsByName(env.Fields)
-	if p := envFields["project"]; p == nil || p.Synthetic || p.PathParam != "project" || p.Type != "integer" {
-		t.Errorf("property-backed project = %+v", p)
+	if p := envFields["project"]; p == nil || p.Synthetic || p.PathParam != "" || p.Type != "integer" || p.Required {
+		t.Errorf("ordinary project property = %+v", p)
+	}
+	if p := envFields["parent_project"]; p == nil || !p.Synthetic || p.PathParam != "project" || p.Type != "string" {
+		t.Errorf("parent_project = %+v", p)
 	}
 	if !reflect.DeepEqual(env.ImportID, []ImportPart{
-		{Param: "project", Attr: "project", Sep: "/"}, {Param: "id", Attr: "id"},
+		{Param: "project", Attr: "parent_project", Sep: "/"}, {Param: "id", Attr: "id"},
 	}) {
 		t.Errorf("environment import = %+v", env.ImportID)
 	}
@@ -208,107 +213,142 @@ func TestDiscoverResources_NestedOverrides(t *testing.T) {
 	if specs := mustDiscover(t, parseSpec(t, doc)); len(specs) != 0 {
 		t.Fatalf("excluded nested resource: got %+v", specs)
 	}
-	// A parameter name in camelCase gives a snake_case synthetic attribute.
-	specs = mustDiscover(t, parseSpec(t, nestedSpec("/projects/{projectId}/variables/",
-		"/projects/{projectId}/variables/{key}/", "\n                x-primary-key: key",
-		"\n                  key: {type: string}")))
-	if f := fieldsByName(specs[0].Fields)["project_id"]; f == nil || f.PathParam != "projectId" {
-		t.Fatalf("fields = %v", attributeNames(specs[0].Fields))
-	}
 }
 
-func TestDiscoverResources_NestedErrors(t *testing.T) {
+// TestDiscoverResources_NestedExtensionErrors covers the nested problems caused by an extension
+// the spec author wrote: they stop discovery.
+func TestDiscoverResources_NestedExtensionErrors(t *testing.T) {
 	const coll, item = "/projects/{project}/variables/", "/projects/{project}/variables/{key}/"
 	const keyProps = "\n                  key: {type: string}\n                  value: {type: string}"
 	tests := []struct {
 		name               string
-		coll, item         string
 		schema, properties string
-		extraPaths         string
+		misplacedName      bool
 		want               []string
 	}{
-		{name: "no identity", coll: coll, item: item, properties: keyProps,
-			want: []string{`resource "project_variable" (/projects/{project}/variables/{key}/)`,
-				`no property identifies the resource for the leaf path parameter {key}`, "x-primary-key", "x-tf-exclude"}},
-		{name: "identity of wrong type", coll: coll, item: item, properties: "\n                  id: {type: number}",
-			want: []string{`property "id": the identity property must have type string or integer, got number`}},
-		{name: "parent named like the identity", coll: "/projects/{id}/variables/", item: "/projects/{id}/variables/{key}/",
-			properties: "\n                  id: {type: integer}",
-			want:       []string{`parent path parameter {id} has the name of the identity property "id"`, "{id_id}"}},
-		{name: "single key names a parent", coll: coll, item: item, schema: "\n                x-primary-key: project",
+		{name: "single key names a parent", schema: "\n                x-primary-key: project",
 			properties: "\n                  project: {type: string}",
-			want:       []string{`x-primary-key "project" names a parent path parameter`}},
-		{name: "parent property of wrong type", coll: coll, item: item, schema: "\n                x-primary-key: key",
-			properties: keyProps + "\n                  project: {type: object, properties: {a: {type: string}}}",
-			want:       []string{`parent path parameter {project} maps to property "project" of type object`}},
-		{name: "synthetic name clash", coll: "/projects/{projectId}/variables/", item: "/projects/{projectId}/variables/{key}/",
-			schema: "\n                x-primary-key: key", properties: keyProps + "\n                  project_id: {type: string}",
-			want: []string{`parent path parameter {projectId} needs attribute "project_id", which property "project_id" already uses`}},
-		{name: "synthetic reserved timeouts", coll: "/projects/{timeouts}/variables/", item: "/projects/{timeouts}/variables/{key}/",
-			schema: "\n                x-primary-key: key", properties: keyProps,
-			want: []string{`parent path parameter {timeouts} gives attribute name "timeouts", which is reserved`}},
-		{name: "synthetic reserved items", coll: "/projects/{items}/variables/", item: "/projects/{items}/variables/{key}/",
-			schema: "\n                x-primary-key: key", properties: keyProps,
-			want: []string{`gives attribute name "items", which is reserved`}},
-		{name: "synthetic meta-argument", coll: "/projects/{count}/variables/", item: "/projects/{count}/variables/{key}/",
-			schema: "\n                x-primary-key: key", properties: keyProps,
-			want: []string{`gives attribute name "count", which is reserved`}},
-		{name: "synthetic invalid name", coll: "/projects/{1st}/variables/", item: "/projects/{1st}/variables/{key}/",
-			schema: "\n                x-primary-key: key", properties: keyProps,
-			want: []string{`parent path parameter {1st} gives attribute name "1st", which is not a valid Terraform name`}},
-		{name: "property-backed reserved items", coll: "/projects/{items}/variables/", item: "/projects/{items}/variables/{key}/",
-			schema: "\n                x-primary-key: key", properties: keyProps + "\n                  items: {type: string}",
-			want: []string{`parent path parameter {items} maps to attribute "items", which is reserved`}},
-		{name: "collection with other parameter", coll: "/projects/{other}/variables/", item: item,
-			schema: "\n                x-primary-key: key", properties: keyProps,
-			want: []string{`collection path "/projects/{other}/variables/" and item path "/projects/{project}/variables/{key}/" do not declare the same parent path parameters`,
-				`must be "/projects/{project}/variables/"`}},
-		{name: "collection without parent parameter", coll: "/projects/variables/", item: item,
-			schema: "\n                x-primary-key: key", properties: keyProps,
-			want: []string{`collection path "/projects/variables/" lacks the parent path parameters {project} of item path`,
-				`as "/projects/{project}/variables/"`}},
-		{name: "duplicate parameter", coll: "/projects/{key}/variables/", item: "/projects/{key}/variables/{key}/",
-			schema: "\n                x-primary-key: value", properties: keyProps,
-			want: []string{`path parameter {key} appears twice in item path`}},
-		{name: "format missing parent", coll: coll, item: item, schema: `
+			want: []string{`resource "project_variable" (/projects/{project}/variables/{key}/)`,
+				`x-primary-key "project" names a parent path parameter`}},
+		{name: "explicit key of wrong type", schema: "\n                x-primary-key: value",
+			properties: "\n                  value: {type: number}",
+			want:       []string{`x-primary-key "value": the identity property must have type string or integer, got number`}},
+		{name: "format missing parent", schema: `
                 x-primary-key: "{key}"`, properties: keyProps,
 			want: []string{`x-primary-key "{key}": parent path parameter {project} is missing`}},
-		{name: "format repeated placeholder", coll: coll, item: item, schema: `
+		{name: "format repeated placeholder", schema: `
                 x-primary-key: "{project}:{key}:{key}"`, properties: keyProps,
 			want: []string{`placeholder {key} appears twice`}},
-		{name: "format empty separator", coll: coll, item: item, schema: `
+		{name: "format empty separator", schema: `
                 x-primary-key: "{project}{key}"`, properties: keyProps,
 			want: []string{`placeholders {project} and the next one need a non-empty separator`}},
-		{name: "format leading literal", coll: coll, item: item, schema: `
+		{name: "format leading literal", schema: `
                 x-primary-key: "p-{project}:{key}"`, properties: keyProps,
 			want: []string{`a format must start with a {placeholder}`}},
-		{name: "format trailing literal", coll: coll, item: item, schema: `
+		{name: "format trailing literal", schema: `
                 x-primary-key: "{project}:{key}!"`, properties: keyProps,
 			want: []string{`a format must end with a {placeholder}`}},
-		{name: "format unclosed", coll: coll, item: item, schema: `
+		{name: "format unclosed", schema: `
                 x-primary-key: "{project}:{key"`, properties: keyProps,
 			want: []string{`unclosed {`}},
-		{name: "format empty placeholder", coll: coll, item: item, schema: `
+		{name: "format empty placeholder", schema: `
                 x-primary-key: "{project}:{}"`, properties: keyProps,
 			want: []string{`malformed placeholder "{}"`}},
-		{name: "format without identity", coll: coll, item: item, schema: `
+		{name: "format without identity", schema: `
                 x-primary-key: "{project}"`, properties: keyProps,
 			want: []string{`no placeholder names the identity property`}},
-		{name: "format with a stray brace in a separator", coll: coll, item: item, schema: `
+		{name: "format with a stray brace in a separator", schema: `
                 x-primary-key: "{project}}{key}"`, properties: keyProps,
 			want: []string{`unexpected } in separator "}"`}},
-		{name: "misplaced x-tf-name on nested item get", coll: coll, item: item,
-			schema: "\n                x-primary-key: key", properties: keyProps,
-			extraPaths: "x-tf-name-on-get",
-			want:       []string{`get operation: x-tf-name is only read on the collection path item`}},
+		{name: "misplaced x-tf-name on nested item get", schema: "\n                x-primary-key: key",
+			properties: keyProps, misplacedName: true,
+			want: []string{`get operation: x-tf-name is only read on the collection path item`}},
+		{name: "explicit field-name collision", schema: "\n                x-primary-key: key",
+			properties: keyProps + "\n                  other: {type: string, x-tf-field-name: value}",
+			want:       []string{`properties "value" and "other" of the resource schema both map to attribute "value"`}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			doc := nestedSpec(tt.coll, tt.item, tt.schema, tt.properties)
-			if tt.extraPaths == "x-tf-name-on-get" {
-				doc = strings.Replace(doc, "  "+tt.item+":\n    get:\n", "  "+tt.item+":\n    get:\n      x-tf-name: other\n", 1)
+			doc := nestedSpec(coll, item, tt.schema, tt.properties)
+			if tt.misplacedName {
+				doc = strings.Replace(doc, "  "+item+":\n    get:\n", "  "+item+":\n    get:\n      x-tf-name: other\n", 1)
 			}
 			assertDiscoveryError(t, doc, tt.want...)
+		})
+	}
+}
+
+// TestDiscoverResources_NestedShapesSkipped covers nested problems that no extension asked for:
+// the resource is skipped and discovery succeeds, so specs that loaded before keep loading.
+func TestDiscoverResources_NestedShapesSkipped(t *testing.T) {
+	const coll, item = "/projects/{project}/variables/", "/projects/{project}/variables/{key}/"
+	const keyProps = "\n                  key: {type: string}\n                  value: {type: string}"
+	tests := []struct {
+		name, coll, item, schema, properties string
+	}{
+		{"no identity", coll, item, "", keyProps},
+		{"implicit id of wrong type", coll, item, "", "\n                  id: {type: number}"},
+		{"automatic attribute collision", coll, item, "\n                x-primary-key: key",
+			keyProps + "\n                  Value: {type: string}"},
+		{"collection with other parameter", "/projects/{other}/variables/", item,
+			"\n                x-primary-key: key", keyProps},
+		{"collection without parent parameter", "/projects/variables/", item,
+			"\n                x-primary-key: key", keyProps},
+		{"duplicate parameter", "/projects/{key}/variables/", "/projects/{key}/variables/{key}/",
+			"\n                x-primary-key: value", keyProps},
+		{"parent attribute and fallback both taken", "/projects/{projectId}/variables/",
+			"/projects/{projectId}/variables/{key}/", "\n                x-primary-key: key",
+			keyProps + "\n                  project_id: {type: string}\n                  parent_project_id: {type: string}"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			specs := mustDiscover(t, parseSpec(t, nestedSpec(tt.coll, tt.item, tt.schema, tt.properties)))
+			for _, s := range specs {
+				if s.ItemPath == normalizePath(tt.item) {
+					t.Errorf("nested resource registered: %+v", s)
+				}
+			}
+		})
+	}
+}
+
+// TestDiscoverResources_ParentAttributeNames covers the naming of synthetic parent attributes.
+func TestDiscoverResources_ParentAttributeNames(t *testing.T) {
+	const keyProps = "\n                  key: {type: string}"
+	tests := []struct {
+		name, param, schema, properties, want string
+	}{
+		{"plain", "project", "\n                x-primary-key: key", keyProps, "project"},
+		{"camel case", "projectId", "\n                x-primary-key: key", keyProps, "project_id"},
+		{"property with the same name", "name", "\n                x-primary-key: key",
+			keyProps + "\n                  name: {type: string}", "parent_name"},
+		{"renamed property takes the name", "owner", "\n                x-primary-key: key",
+			keyProps + "\n                  label: {type: string, x-tf-field-name: owner}", "parent_owner"},
+		{"identity named like the parent", "id", "", "\n                  id: {type: integer}", "parent_id"},
+		{"timeouts", "timeouts", "\n                x-primary-key: key", keyProps, "parent_timeouts"},
+		{"items", "items", "\n                x-primary-key: key", keyProps, "parent_items"},
+		{"meta-argument", "count", "\n                x-primary-key: key", keyProps, "parent_count"},
+		{"leading digit", "1st", "\n                x-primary-key: key", keyProps, "parent_1st"},
+		{"hyphen", "org-unit", "\n                x-primary-key: key", keyProps, "org_unit"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			leaf := "key"
+			if tt.schema == "" {
+				leaf = "id2"
+			}
+			specs := mustDiscover(t, parseSpec(t, nestedSpec("/projects/{"+tt.param+"}/variables/",
+				"/projects/{"+tt.param+"}/variables/{"+leaf+"}/", tt.schema, tt.properties)))
+			if len(specs) != 1 {
+				t.Fatalf("got %d resources", len(specs))
+			}
+			want := []ParentParam{{Param: tt.param, Attr: tt.want}}
+			if !reflect.DeepEqual(specs[0].ParentParams, want) {
+				t.Errorf("ParentParams = %+v, want %+v", specs[0].ParentParams, want)
+			}
+			if f := fieldsByName(specs[0].Fields)[tt.want]; f == nil || !f.Synthetic || !f.Required {
+				t.Errorf("attribute %s = %+v", tt.want, f)
+			}
 		})
 	}
 }

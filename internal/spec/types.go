@@ -20,12 +20,12 @@ type FieldSpec struct {
 	// declared this way is set by the user instead of being computed.
 	PrimaryKey bool `json:",omitempty"`
 
-	// PathParam names the parent path parameter this attribute supplies; empty for ordinary
-	// attributes. Such an attribute is required and replaces the resource when it changes.
+	// PathParam names the parent path parameter a synthetic attribute supplies; empty for
+	// attributes read from the item schema.
 	PathParam string `json:",omitempty"`
-	// Synthetic is true for an attribute added for a parent path parameter that is not a property
-	// of the item schema. It is never sent to the API nor read from it; its value comes from the
-	// configuration or the import ID.
+	// Synthetic is true for the attribute added for a parent path parameter. It is required,
+	// replaces the resource when it changes, is never sent to the API nor read from it; its value
+	// comes from the configuration or the import ID.
 	Synthetic bool `json:",omitempty"`
 
 	// Type

@@ -113,20 +113,31 @@ var reservedRootNames = []string{
 // Terraform attribute name. parent is the full OAS path of the object, for example
 // "spec.items[]", and empty at the top level.
 func checkAttributeNames(fields []*FieldSpec, parent string) error {
-	seen := make(map[string]string, len(fields))
+	seen := make(map[string]*FieldSpec, len(fields))
 	for _, f := range fields {
 		if other, ok := seen[f.Name]; ok {
 			where := "the resource schema"
 			if parent != "" {
 				where = fmt.Sprintf("object %q", parent)
 			}
-			return fmt.Errorf("properties %q and %q of %s both map to attribute %q; set a "+
-				"distinct %s on one of them", other, f.OASName, where, f.Name, extFieldName)
+			err := fmt.Errorf("properties %q and %q of %s both map to attribute %q; set a "+
+				"distinct %s on one of them", other.OASName, f.OASName, where, f.Name, extFieldName)
+			if other.Name == toSnakeCase(other.OASName) && f.Name == toSnakeCase(f.OASName) {
+				return &automaticCollisionError{err: err}
+			}
+			return err
 		}
-		seen[f.Name] = f.OASName
+		seen[f.Name] = f
 	}
 	return nil
 }
+
+// automaticCollisionError is an attribute name collision between two automatic names, which no
+// x-tf-field-name caused. A nested resource with one is skipped rather than failing discovery.
+type automaticCollisionError struct{ err error }
+
+// Error renders the collision.
+func (self *automaticCollisionError) Error() string { return self.err.Error() }
 
 // buildFieldSpec converts a single top-level OAS3 property schema into a FieldSpec.
 func buildFieldSpec(
