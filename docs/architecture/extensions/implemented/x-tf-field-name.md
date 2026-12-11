@@ -19,7 +19,7 @@ Rules, each enforced at startup:
 * The value must match `^[a-z][a-z0-9_]*$`.
 * Two properties of the same object must not end with the same attribute name, whether it is
   automatic or overridden. This also catches pairs such as `fooBar` and `foo_bar` that collided
-  silently before:
+  silently before. Nested objects are named by their full OAS path, such as `spec.items[]`:
 
   ```text
   invalid OpenAPI spec: resource "cdn" (/api/v1/cdns/{id}/): properties "fooBar" and "foo_bar" of the resource schema both map to attribute "foo_bar"; set a distinct x-tf-field-name on one of them
@@ -27,11 +27,15 @@ Rules, each enforced at startup:
 
 * The identifier is found by its OAS name. At the top level the `id` property cannot be renamed,
   no other property can be renamed to `id`, and `timeouts` is reserved for the timeouts block.
+* At the top level the value cannot be a Terraform meta-argument: `connection`, `count`,
+  `depends_on`, `for_each`, `lifecycle`, `provider` or `provisioner`.
 * On an array `items` schema the extension is an error: set it on the array property instead.
 * Adding the extension to an existing property renames the attribute; configurations that use
   the old name must be updated.
-* With a `$ref` property, put the extension on the referenced schema or wrap the reference in
-  `allOf`, because OpenAPI 3.0 ignores keywords next to `$ref`.
+* Write it on the property itself, inline. A property defined by `$ref` takes the extensions of
+  the referenced schema: an `x-tf-field-name` on that schema renames every property referencing
+  it, which collides as soon as two do. Properties defined by `$ref` therefore cannot be renamed
+  individually, and wrapping the reference in `allOf` is not supported.
 
 
 ## Example

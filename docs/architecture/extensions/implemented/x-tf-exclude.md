@@ -15,10 +15,13 @@ source and no entry in the `<prefix>_manifest` catalog data source; Terraform re
 names as unsupported. Use it for internal admin endpoints, action endpoints or any path that
 exists in the spec but must not be managed by Terraform.
 
-* `true` on either path item, or on any of their operations, excludes the resource.
+* `true` on the collection or item path item, or on any of their operations, excludes the
+  resource. Deeper paths such as `/api/v1/secrets/{id}/rotate/` are not resources yet; the
+  extension on them excludes nothing, and in particular not the parent resource.
 * `false` is accepted and changes nothing.
 * Any other value, including the quoted string `"true"`, a number or a mapping, stops the
-  provider at startup. Values are checked on every path, even paths discovery does not use:
+  provider at startup. Values are checked on every path, including deeper paths and paths that
+  start with a parameter:
 
   ```text
   invalid OpenAPI spec: path "/api/v1/secrets/": path item: x-tf-exclude must be the boolean true or false, got "true"

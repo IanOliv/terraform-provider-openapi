@@ -24,8 +24,10 @@ Rules, each enforced at startup:
 
 * The value must match `^[a-z][a-z0-9_]*$`.
 * When several of the three places carry a value, they must be equal.
-* `x-tf-name` on any other operation (`get`, an item `patch`, …) is an error rather than being
-  ignored.
+* `x-tf-name` on any other operation of the collection or item path (`get`, an item `patch`, …)
+  is an error rather than being ignored.
+* On deeper paths such as `/api/v1/cdns/{id}/purge/` the value syntax is checked, but it names
+  nothing and never renames the parent resource.
 * The resulting type names go through the collision checks of
   [ADR 0012](../../decisions/0012-multi-spec-manifest-engine.md): two resources, two data sources,
   or a data source named like `<prefix>_manifest`, stop the provider in both modes.

@@ -8,6 +8,10 @@ Three extensions let a spec author adjust what discovery produces without changi
 | [`x-tf-name: <name>`](../architecture/extensions/implemented/x-tf-name.md) | collection or item path item, or the collection `post` | Replaces the path-derived singular name; the data source uses its plural |
 | [`x-tf-field-name: <name>`](../architecture/extensions/implemented/x-tf-field-name.md) | a property schema, at any depth | Replaces the snake_case attribute name; the API still sees the OAS name |
 
+Only the collection path (`/cdns/`) and the item path (`/cdns/{id}/`) of a resource count; an
+extension on a deeper path such as `/cdns/{id}/purge/` never affects the resource.
+`x-tf-field-name` must be written inline on the property, not on a schema reached by `$ref`.
+
 Names match `^[a-z][a-z0-9_]*$`. Every invalid value, conflicting `x-tf-name`, type name
 collision or attribute name collision stops the provider at startup with a message naming the
 resource (`service/resource` in manifest mode). The rationale is in

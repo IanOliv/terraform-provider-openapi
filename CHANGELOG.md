@@ -47,6 +47,11 @@
   specs that had such pairs
 * Fail at startup on an invalid or misplaced discovery-control value instead of ignoring it;
   collision messages now also suggest a distinct `x-tf-name`
+* Stop replacing an item path with a deeper path declared after it: `/widgets/{id}/history/`
+  no longer becomes the item path of `widgets`. Paths with segments after their first parameter,
+  including `/widgets/{a}/{b}/`, are not resources until nested resources are supported
+* Fail at startup when two distinct paths compete for the collection or item path of one
+  resource, such as `/a-b/{id}/` and `/a_b/{id}/`, instead of keeping the last one
 
 
 ## Release v0.1.3 (2026-05-13)
