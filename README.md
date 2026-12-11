@@ -37,6 +37,10 @@ evaluated but not used for three reasons:
 3. **No active maintenance.** The upstream project has seen very little activity in recent years
    and does not track the plugin-framework migration that Hashicorp has been pushing.
 
+Users of the Dikhan provider can follow
+[docs/guides/migrating-from-dikhan.md](docs/guides/migrating-from-dikhan.md): it maps every
+`x-terraform-*` extension and plugin configuration feature to its equivalent here.
+
 
 ## Requirements
 

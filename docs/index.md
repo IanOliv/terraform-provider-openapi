@@ -297,9 +297,10 @@ for the full specification.
 | `x-tf-field-name` | field | Replaces the snake_case attribute name |
 | `x-primary-key` | schema | Names the property identifying the resource, or the composite import ID format of a nested resource; see [primary-key.md](guides/primary-key.md) |
 
-Full extension documentation, naming rationale, and the planned roadmap extensions
-(`x-tf-status`, …) are in
-[architecture/extensions/index.md](architecture/extensions/index.md).
+Full extension documentation, naming rationale, and the undecided extension `x-tf-status` are
+in [architecture/extensions/index.md](architecture/extensions/index.md). Coming from the Dikhan
+provider? [migrating-from-dikhan.md](guides/migrating-from-dikhan.md) maps its `x-terraform-*`
+extensions and plugin configuration to this provider.
 
 `uniqueItems: true` on an array (standard OAS keyword, no extension needed) adds a
 uniqueness validator to the list; combined with `x-unordered: true` it selects a Set instead.

@@ -103,6 +103,22 @@ func TestLoadModel_InvalidYAML(t *testing.T) {
 	}
 }
 
+// TestLoadModel_RejectsSwagger2 checks ADR 0005: a Swagger 2.0 document is a startup error.
+func TestLoadModel_RejectsSwagger2(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "swagger.yaml")
+	swagger := "swagger: \"2.0\"\ninfo:\n  title: Old\n  version: \"1\"\npaths: {}\n"
+	if err := os.WriteFile(path, []byte(swagger), 0600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	_, err := LoadModel(path)
+	if err == nil {
+		t.Fatal("expected an error for a Swagger 2.0 document, got nil")
+	}
+	if !strings.Contains(err.Error(), "building v3 model") {
+		t.Errorf("error %q does not contain %q", err.Error(), "building v3 model")
+	}
+}
+
 func TestLoadModel_ValidHTTP(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(minimalSpecYAML))
