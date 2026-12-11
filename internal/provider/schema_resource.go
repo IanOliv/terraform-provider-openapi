@@ -154,7 +154,11 @@ func fieldToResourceSchemaAttr(f *spec.FieldSpec) schema.Attribute {
 		planMods := []planmodifier.Int64{}
 		if f.Immutable {
 			planMods = append(planMods, int64planmodifier.UseNonNullStateForUnknown())
-			planMods = append(planMods, int64planmodifier.RequiresReplace())
+			if f.RejectChange {
+				planMods = append(planMods, rejectChangeModifier{})
+			} else {
+				planMods = append(planMods, int64planmodifier.RequiresReplace())
+			}
 		}
 		a := schema.Int64Attribute{
 			MarkdownDescription: f.Description,
@@ -175,7 +179,11 @@ func fieldToResourceSchemaAttr(f *spec.FieldSpec) schema.Attribute {
 		planMods := []planmodifier.Float64{}
 		if f.Immutable {
 			planMods = append(planMods, float64planmodifier.UseNonNullStateForUnknown())
-			planMods = append(planMods, float64planmodifier.RequiresReplace())
+			if f.RejectChange {
+				planMods = append(planMods, rejectChangeModifier{})
+			} else {
+				planMods = append(planMods, float64planmodifier.RequiresReplace())
+			}
 		}
 		a := schema.Float64Attribute{
 			MarkdownDescription: f.Description,
@@ -195,7 +203,11 @@ func fieldToResourceSchemaAttr(f *spec.FieldSpec) schema.Attribute {
 		planMods := []planmodifier.Bool{}
 		if f.Immutable {
 			planMods = append(planMods, boolplanmodifier.UseNonNullStateForUnknown())
-			planMods = append(planMods, boolplanmodifier.RequiresReplace())
+			if f.RejectChange {
+				planMods = append(planMods, rejectChangeModifier{})
+			} else {
+				planMods = append(planMods, boolplanmodifier.RequiresReplace())
+			}
 		}
 		a := schema.BoolAttribute{
 			MarkdownDescription: f.Description,
@@ -215,7 +227,11 @@ func fieldToResourceSchemaAttr(f *spec.FieldSpec) schema.Attribute {
 		planMods := []planmodifier.String{}
 		if f.Immutable {
 			planMods = append(planMods, stringplanmodifier.UseNonNullStateForUnknown())
-			planMods = append(planMods, stringplanmodifier.RequiresReplace())
+			if f.RejectChange {
+				planMods = append(planMods, rejectChangeModifier{})
+			} else {
+				planMods = append(planMods, stringplanmodifier.RequiresReplace())
+			}
 		}
 		a := schema.StringAttribute{
 			CustomType:          jsontypes.NormalizedType{},
@@ -336,7 +352,11 @@ func fieldToResourceSchemaAttr(f *spec.FieldSpec) schema.Attribute {
 		planMods := []planmodifier.String{}
 		if f.Immutable {
 			planMods = append(planMods, stringplanmodifier.UseNonNullStateForUnknown())
-			planMods = append(planMods, stringplanmodifier.RequiresReplace())
+			if f.RejectChange {
+				planMods = append(planMods, rejectChangeModifier{})
+			} else {
+				planMods = append(planMods, stringplanmodifier.RequiresReplace())
+			}
 		}
 		a := schema.StringAttribute{
 			MarkdownDescription: f.Description,

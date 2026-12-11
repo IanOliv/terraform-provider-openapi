@@ -1,0 +1,89 @@
+openapi: "3.0.3"
+info:
+  title: Update policy API
+  version: "1"
+paths:
+  /api/v1/servers/:
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ServerWrite"
+      responses:
+        "201":
+          description: Created
+  /api/v1/servers/{id}/:
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Server"
+    patch:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ServerWrite"
+      responses:
+        "200":
+          description: OK
+    delete:
+      responses:
+        "204":
+          description: Deleted
+components:
+  schemas:
+    Settings:
+      type: object
+      properties:
+        tier:
+          type: string
+          x-immutable: true
+          x-tf-on-change: error
+        note:
+          type: string
+    ServerWrite:
+      type: object
+      properties:
+        name:
+          type: string
+        region:
+          type: string
+        zone:
+          type: string
+        settings:
+          $ref: "#/components/schemas/Settings"
+    Server:
+      type: object
+      required:
+        - id
+        - name
+        - region
+        - zone
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+        region:
+          type: string
+          x-immutable: true
+          x-tf-on-change: error
+        zone:
+          type: string
+          x-immutable: true
+        settings:
+          $ref: "#/components/schemas/Settings"

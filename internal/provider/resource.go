@@ -279,6 +279,14 @@ func (self *DynamicResource) Update(
 		return
 	}
 
+	// x-tf-on-change: error, for a value that was unknown at plan time.
+	if rejected := rejectedChanges(self.spec.Fields, plan.Attributes(), state.Attributes(), path.Empty()); len(rejected) > 0 {
+		for _, p := range rejected {
+			resp.Diagnostics.AddAttributeError(p, "Immutable Attribute Cannot Change", rejectChangeDetail(p, true))
+		}
+		return
+	}
+
 	timeoutsBlock := extractTimeoutsBlock(plan.Attributes(), self.timeoutsType)
 	timeout := resolveTimeout(timeoutsBlock, "update", self.spec.Timeouts.Update)
 	ctx, cancel := context.WithTimeout(ctx, timeout)
