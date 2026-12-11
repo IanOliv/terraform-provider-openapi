@@ -154,6 +154,34 @@ The last path segment is inflected automatically:
 
 Hyphens in path segments are replaced with underscores.
 
+### Discovery controls
+
+Three extensions adjust discovery from the spec. `x-tf-exclude: true` hides a resource,
+`x-tf-name` replaces the derived resource name and `x-tf-field-name` replaces an attribute
+name while the API keeps the OAS property name:
+
+```yaml
+/api/v1/cdns/:
+  x-tf-name: content_delivery_network   # openapi_content_delivery_network(s)
+  …
+/api/v1/secrets/:
+  x-tf-exclude: true                     # no openapi_secret, no openapi_secrets
+  …
+# in the item schema
+displayName:
+  type: string
+  x-tf-field-name: label                 # label = "…" in HCL, "displayName" on the wire
+```
+
+```hcl
+resource "openapi_content_delivery_network" "edge" {
+  label = "edge-1"
+}
+```
+
+Invalid values and name collisions stop the provider at startup. See
+[discovery-controls.md](guides/discovery-controls.md).
+
 See [discoverability.md](guides/discoverability.md) for the built-in manifest data source and
 debug tips.
 
@@ -163,6 +191,7 @@ debug tips.
 | OAS3 property | Terraform behaviour |
 |---|---|
 | camelCase name (e.g. `photoUrls`) | Converted to `snake_case` (`photo_urls`) |
+| `x-tf-field-name: <name>` | Attribute named `<name>`; the API keeps the OAS name |
 | `readOnly: true` | `Computed: true` — server-managed, never sent in requests |
 | present in POST body | `Optional` / `Required` depending on OAS3 `required` |
 | absent from POST body | `Computed: true` |
@@ -216,6 +245,9 @@ for the full specification.
 | `x-immutable` | field | Stable after creation: prior value kept in plan, change forces replace |
 | `x-sensitive` | field | Field value is redacted in plan and state |
 | `x-timeout` | operation | Default timeout for the corresponding Terraform action (list/create/read/update/delete) |
+| `x-tf-exclude` | resource | Hides a resource: no resource, data source or catalog entry |
+| `x-tf-name` | resource | Replaces the path-derived resource name |
+| `x-tf-field-name` | field | Replaces the snake_case attribute name |
 
 Full extension documentation, naming rationale, and the planned roadmap extensions
 (`x-primary-key`, `x-tf-status`, …) are in

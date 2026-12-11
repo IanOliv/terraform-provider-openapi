@@ -84,7 +84,8 @@ Types are registered in a fixed order: services by name, then resources by singu
 
 Two resources with the same type name, two data sources with the same name, or a data source named
 `P_manifest` stop the provider at startup. The message names both owners as `service/resource`
-and suggests setting a distinct `prefix`. For example, service `a` with resource `b_c` and service
+and suggests setting a distinct `prefix` or a distinct
+[`x-tf-name`](discovery-controls.md). For example, service `a` with resource `b_c` and service
 `a_b` with resource `c` both produce `openapi_a_b_c`.
 
 

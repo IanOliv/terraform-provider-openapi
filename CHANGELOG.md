@@ -16,6 +16,11 @@
   API request
 * Add a computed `service` attribute to the entries of the `<prefix>_manifest` catalog data
   source (empty in single-spec mode)
+* Add the discovery controls `x-tf-exclude` (hide a resource), `x-tf-name` (replace the
+  path-derived resource name) and `x-tf-field-name` (replace an attribute name while the API
+  keeps the OAS property name), in both modes; see
+  [docs/guides/discovery-controls.md](docs/guides/discovery-controls.md) and
+  [ADR 0013](docs/architecture/decisions/0013-discovery-controls.md)
 
 ### Fix and enhancements
 
@@ -37,6 +42,11 @@
   (`OPENAPI_OK_LOG_LEVEL`, `OPENAPI_KO_LOG_LEVEL`)
 * Add acceptance tests against in-process `httptest` mock APIs for manifest mode and single-spec
   mode
+* Fail at startup when two properties of one object map to the same attribute name, for example
+  `fooBar` and `foo_bar`, instead of silently keeping only one of them. **Behaviour change** for
+  specs that had such pairs
+* Fail at startup on an invalid or misplaced discovery-control value instead of ignoring it;
+  collision messages now also suggest a distinct `x-tf-name`
 
 
 ## Release v0.1.3 (2026-05-13)
