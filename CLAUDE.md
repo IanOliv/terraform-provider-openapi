@@ -53,7 +53,7 @@ Checkpoints:
 - [x] CP-01 Fork baseline
 - [x] CP-02 Architecture approach selected (approach C)
 - [x] CP-03 Reverse-engineer the existing Go implementation
-- [ ] CP-04 ADR and detailed technical design
+- [x] CP-04 ADR and detailed technical design
 - [ ] CP-05 Multi-spec implementation
 - [ ] CP-06 Acceptance tests and compatibility validation
 - [ ] CP-07 First fork release
@@ -74,7 +74,8 @@ Invariants for every change:
 - Never push to the upstream `republique-et-canton-de-geneve` repository; no force pushes.
 - No public release, tag publication, merge to the default branch or visibility change
   without explicit owner approval.
-- Post or edit GitHub issue comments and checkboxes only when the owner asks; otherwise
+- Issues #5 and #6: the owner authorised (2026-12-11) committing, ticking the checkbox and
+  posting a comment at every completed checkpoint or phase. Other GitHub posts: ask; otherwise
   save the draft locally and report it.
 - No secrets, tokens or real endpoints in the repository; tests use local mock APIs only.
 - Never report a test, build or release as passing unless it actually ran and passed.
