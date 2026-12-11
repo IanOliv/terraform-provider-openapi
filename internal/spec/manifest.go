@@ -135,7 +135,41 @@ func ParseManifest(data []byte, source string) (*Manifest, error) {
 		}
 		m.Services = append(m.Services, svc)
 	}
+	if err := checkServiceEnvNamespaces(names); err != nil {
+		return nil, err
+	}
 	return m, nil
+}
+
+// serviceEnvInfixes are the per-service variable families whose names continue with a free
+// scheme or header name: OPENAPI_<SERVICE>_CREDENTIAL_<NAME> and OPENAPI_<SERVICE>_HEADER_<NAME>.
+var serviceEnvInfixes = []string{"CREDENTIAL", "HEADER"}
+
+// checkServiceEnvNamespaces rejects two services whose environment variables can be the same
+// variable. Service "foo_credential" reads OPENAPI_FOO_CREDENTIAL_TOKEN as its token, which is
+// also the credential of scheme "token" of service "foo". Any service whose upper-cased name
+// equals or starts with <OTHER>_CREDENTIAL or <OTHER>_HEADER is refused. The fixed variables
+// _URL, _TOKEN and _INSECURE cannot overlap by themselves: a longer service name always adds a
+// segment before them, and the only free-form continuations are the two families above.
+func checkServiceEnvNamespaces(names []string) error {
+	for _, owner := range names {
+		for _, other := range names {
+			if owner == other {
+				continue
+			}
+			for _, infix := range serviceEnvInfixes {
+				prefix := strings.ToUpper(owner) + "_" + infix
+				if strings.HasPrefix(strings.ToUpper(other), prefix) {
+					return fmt.Errorf("services %q and %q cannot both be declared: the "+
+						"environment variables of %q (OPENAPI_%s_*) overlap the "+
+						"OPENAPI_%s_* variables of %q, so one service could read the other's "+
+						"credentials; rename one of the services",
+						owner, other, other, strings.ToUpper(other), prefix, owner)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // validateService checks one service entry and resolves its spec location.
