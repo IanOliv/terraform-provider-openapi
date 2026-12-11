@@ -1,6 +1,44 @@
 # Changelog
 
 
+## Release v0.2.0 (unreleased)
+
+### Features
+
+* Add multi-spec manifest mode: `OPENAPI_MANIFEST` loads several independent OpenAPI 3
+  contracts into one provider, with resource types named `<prefix>_<service prefix>_<name>`;
+  see [docs/guides/multi-spec.md](docs/guides/multi-spec.md) and
+  [ADR 0012](docs/architecture/decisions/0012-multi-spec-manifest-engine.md)
+* Add the provider attribute `service` binding a provider configuration (alias) to one service,
+  with per-service `OPENAPI_<SERVICE>_URL`, `_TOKEN` and `_INSECURE` fallbacks; the global
+  `OPENAPI_URL`, `OPENAPI_TOKEN` and `OPENAPI_INSECURE` are not read in manifest mode
+* Reject a resource or data source used through an alias bound to another service before any
+  API request
+* Add a computed `service` attribute to the entries of the `<prefix>_manifest` catalog data
+  source (empty in single-spec mode)
+
+### Fix and enhancements
+
+* Register resources and data sources in a deterministic order (by service, then singular name);
+  the `<prefix>_manifest` entries follow the same order instead of a random one
+* Fail at startup with an explicit message naming both owners when two resources or data
+  sources produce the same type name, instead of an error from the plugin framework
+* Redact API error bodies before they reach diagnostics: sensitive JSON keys (matched
+  case-insensitively, `_` and `-` ignored) and the configured token are replaced and the body is
+  truncated to 4096 bytes. **Behaviour change:** error messages no longer show the raw response
+  body; JSON bodies are re-encoded compactly
+* Redact the same keys case-insensitively in API call logs, including nested header-like values
+  such as `Authorization` and `Set-Cookie`
+* Refuse a second, different provider configuration in one provider process (debug or reattach
+  sessions) instead of silently routing every resource to the last configured endpoint
+* Return an error diagnostic instead of panicking when a CRUD or import operation runs without
+  a configured API client
+* Fix the log-level environment variable names in the provider schema descriptions
+  (`OPENAPI_OK_LOG_LEVEL`, `OPENAPI_KO_LOG_LEVEL`)
+* Add acceptance tests against in-process `httptest` mock APIs for manifest mode and single-spec
+  mode
+
+
 ## Release v0.1.3 (2026-05-13)
 
 Diff: https://github.com/republique-et-canton-de-geneve/terraform-provider-openapi/compare/v0.1.2...v0.1.3

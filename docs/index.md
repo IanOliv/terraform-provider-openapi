@@ -8,21 +8,29 @@ resource and data source, with support for custom extensions (`x-immutable`, `x-
 ## Requirements
 
 * Terraform >= 1.8
-* `OPENAPI_SPEC` pointing at your OAS3 spec before running `terraform init`
+* `OPENAPI_SPEC` pointing at your OAS3 spec before running `terraform init`, or
+  `OPENAPI_MANIFEST` pointing at a [service manifest](#multiple-apis-service-manifest) listing
+  several specs
 
 
 ## Environment variables
 
 | Variable | Required | Description |
 |---|---|---|
-| `OPENAPI_SPEC` | yes | Path or HTTPS URL to the OpenAPI 3 spec |
-| `OPENAPI_URL` | yes | Base URL of the API (e.g. `https://api.example.com/v1`) |
+| `OPENAPI_SPEC` | one of | Path or HTTPS URL to the OpenAPI 3 spec (single-spec mode) |
+| `OPENAPI_MANIFEST` | one of | Path or HTTPS URL to a service manifest (manifest mode); see [below](#multiple-apis-service-manifest) |
+| `OPENAPI_URL` | yes* | Base URL of the API (e.g. `https://api.example.com/v1`) |
 | `OPENAPI_TOKEN` | no | Bearer token sent as `Authorization: Bearer …` |
 | `OPENAPI_INSECURE` | no | Set to `true` to skip TLS certificate verification |
+| `OPENAPI_<SERVICE>_URL` / `_TOKEN` / `_INSECURE` | manifest mode | Per-service replacements of the three variables above |
 | `OPENAPI_PREFIX` | no | Resource type name prefix (default `openapi` -> `openapi_<name>`) |
 | `OPENAPI_UNTYPED_MODE` | no | How fields with no OAS type are handled (default `json`; see [typing.md](guides/typing.md)) |
 | `OPENAPI_OK_LOG_LEVEL` | no | Log level for successful API calls (default `TRACE`) |
 | `OPENAPI_KO_LOG_LEVEL` | no | Log level for failed API calls (default `ERROR`) |
+
+Set exactly one of `OPENAPI_SPEC` and `OPENAPI_MANIFEST`; setting both or neither stops the
+provider at startup. \*Unless `url` is set in the provider block. In manifest mode
+`OPENAPI_URL`, `OPENAPI_TOKEN` and `OPENAPI_INSECURE` are ignored.
 
 
 ## Provider configuration
@@ -39,9 +47,87 @@ provider "openapi" {
 
 All attributes are optional in the provider block if the corresponding environment variable is set.
 
+`service` binds the configuration to a service of the manifest; it is rejected in single-spec
+mode. See [Multiple APIs](#multiple-apis-service-manifest).
+
 `prefix` and `untyped_mode` are special: resource schemas are built at init time from environment
 variables before the provider block is evaluated. Declaring them here lets Terraform detect a
 mismatch at configure time instead of silently using the wrong schema.
+
+
+## Multiple APIs: service manifest
+
+`OPENAPI_MANIFEST` loads several independent OpenAPI 3 contracts into one provider. Each provider
+alias is bound to one service with `service` and gets its own URL, token and client. The full
+reference, error list and migration steps are in [multi-spec.md](guides/multi-spec.md).
+
+| Manifest key | Required | Rules |
+|---|---|---|
+| `version` | yes | The quoted string `"1.0"` |
+| `services.<name>` | yes, at least one | Name matches `^[a-z][a-z0-9_]*$` |
+| `services.<name>.spec` | yes | Local path (relative to the manifest) or HTTP(S) URL |
+| `services.<name>.prefix` | no | Defaults to the service name; `""` keeps single-spec type names |
+
+Unknown keys are errors. Downloads time out after 30 seconds.
+
+```yaml
+# services.yaml, exported as OPENAPI_MANIFEST
+version: "1.0"
+services:
+  compute:
+    spec: ./compute.yaml
+  network:
+    spec: ./network.yaml
+    prefix: net
+```
+
+```hcl
+# OPENAPI_COMPUTE_URL / _TOKEN and OPENAPI_NETWORK_URL / _TOKEN supply url and token.
+provider "openapi" {
+  alias   = "compute"
+  service = "compute"
+}
+
+provider "openapi" {
+  alias   = "network"
+  service = "network"
+}
+
+resource "openapi_compute_vm" "web" {
+  provider = openapi.compute
+  name     = "web"
+}
+
+resource "openapi_net_firewall" "web" {
+  provider = openapi.network
+  name     = "web"
+  vm_id    = openapi_compute_vm.web.id # cross-service reference
+}
+```
+
+Several aliases may bind to the same service, for example `dev` and `prod` with
+`service = "compute"` and different `url` and `token` values. `service` may be omitted only when
+the manifest declares a single service.
+
+| Object | Single-spec mode | Manifest mode | Manifest mode, `prefix: ""` |
+|---|---|---|---|
+| Resource | `openapi_<singular>` | `openapi_<prefix>_<singular>` | `openapi_<singular>` |
+| Data source | `openapi_<plural>` | `openapi_<prefix>_<plural>` | `openapi_<plural>` |
+| Catalog data source | `openapi_manifest` | `openapi_manifest` | `openapi_manifest` |
+
+(`openapi` is `OPENAPI_PREFIX`.) Errors stop Terraform before any API request:
+
+* invalid manifest, duplicate type names (both owners named as `service/resource`), or both or
+  neither mode variables set: startup error;
+* unknown `service`, missing `service` with several services, or `service` in single-spec mode:
+  provider configuration error;
+* a resource used through an alias of another service: `Resource Bound to Another Service`,
+  naming the alias fix (`provider = openapi.<alias>`).
+
+Limitations: every alias sees the union schema, so a wrong alias is caught at plan time, not by
+`terraform validate`; every provider process loads every spec; renaming a service or a prefix
+renames its types and needs the [remove-then-import migration](guides/multi-spec.md#migrating-from-single-spec-mode);
+a debug/reattach session cannot serve several provider configurations.
 
 
 ## Resource discovery

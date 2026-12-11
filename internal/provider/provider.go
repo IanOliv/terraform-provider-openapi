@@ -100,13 +100,13 @@ func (self *OpenAPIProvider) Schema(
 			"ok_api_calls_log_level": pfschema.StringAttribute{
 				MarkdownDescription: "Successful API calls log level. " +
 					"One of `TRACE` (default), `DEBUG` or `INFO`. " +
-					"May also be provided via OPENAPI_OK_API_CALLS_LOG_LEVEL environment variable.",
+					"May also be provided via OPENAPI_OK_LOG_LEVEL environment variable.",
 				Optional: true,
 			},
 			"ko_api_calls_log_level": pfschema.StringAttribute{
 				MarkdownDescription: "Failed API calls log level. " +
 					"One of `ERROR` (default), `WARN`, `DEBUG` or `TRACE`. " +
-					"May also be provided via OPENAPI_KO_API_CALLS_LOG_LEVEL environment variable.",
+					"May also be provided via OPENAPI_KO_LOG_LEVEL environment variable.",
 				Optional: true,
 			},
 			"untyped_mode": pfschema.StringAttribute{

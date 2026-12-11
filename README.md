@@ -16,6 +16,10 @@ See [Which SDK Should I Use?][sdk] in the Terraform documentation for additional
 For usage documentation see [docs/index.md](docs/index.md) or the
 [Terraform Registry page][registry].
 
+Several independent OpenAPI contracts can be served by one provider through a service manifest
+(`OPENAPI_MANIFEST`), with one provider alias per service and per-service credentials; see
+[docs/guides/multi-spec.md](docs/guides/multi-spec.md).
+
 
 ## Why not dikhan/terraform-provider-openapi?
 
@@ -110,6 +114,13 @@ What it does, in order:
 8. On exit (pass, fail, or Ctrl-C) kills the server and removes the database
 
 **Requirements:** Python 3.12+ on `$PATH`.
+
+#### Multi-spec tests
+
+The manifest-mode acceptance tests (`internal/provider/manifest_acc_test.go`) use in-process Go
+`httptest` mock APIs and need no Python server. Tests with several provider aliases build the
+provider binary into a temporary filesystem mirror, because Terraform runs one provider process
+per provider configuration and in-process factories cannot reproduce that.
 
 #### Test server
 

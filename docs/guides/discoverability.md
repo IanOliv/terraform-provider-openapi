@@ -25,6 +25,7 @@ Each entry in `resources` has:
 
 | Attribute | Description |
 |---|---|
+| `service` | Owning service in manifest mode; empty in single-spec mode |
 | `resource_type` | Terraform resource type name, e.g. `openapi_linux_vm_instance` |
 | `datasource_type` | Terraform data source type name; empty if no list endpoint |
 | `item_path` | OpenAPI item path template |
@@ -32,6 +33,9 @@ Each entry in `resources` has:
 | `can_create` | Supports POST |
 | `can_update` | Supports PATCH or PUT |
 | `can_delete` | Supports DELETE |
+
+Entries are listed in registration order: services by name, then resources by singular name.
+In manifest mode the list covers every service of the manifest, whichever alias reads it.
 
 Run `terraform plan` then `terraform apply` to see the output, or use it in CI to validate what
 types are available before writing resource blocks.
@@ -48,8 +52,8 @@ TF_LOG=DEBUG terraform plan 2>&1 | grep "registered"
 Output:
 
 ```
-@level=debug @message="registered resource"   type=openapi_linux_vm_instance
-@level=debug @message="registered data source" type=openapi_linux_vm_instances
+@level=debug @message="registered resource"   service="" type=openapi_linux_vm_instance
+@level=debug @message="registered data source" service="" type=openapi_linux_vm_instances
 @level=debug @message="registered data source" type=openapi_manifest
 ```
 
