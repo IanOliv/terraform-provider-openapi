@@ -105,6 +105,22 @@ func buildTimeoutsBlock(t spec.ResourceTimeouts) schema.Block {
 // fieldToResourceSchemaAttr converts a FieldSpec to the appropriate Terraform schema attribute,
 // applying plan modifiers for immutable and computed fields.
 func fieldToResourceSchemaAttr(f *spec.FieldSpec) schema.Attribute {
+	// A writable identity declared by x-primary-key is chosen by the user: a string that
+	// replaces the resource when it changes, since update requests never carry the identity.
+	if f.IsID && f.PrimaryKey && f.Writable {
+		return schema.StringAttribute{
+			MarkdownDescription: f.Description,
+			Required:            f.Required,
+			Optional:            !f.Required,
+			Computed:            !f.Required,
+			PlanModifiers: []planmodifier.String{
+				stringplanmodifier.UseNonNullStateForUnknown(),
+				stringplanmodifier.RequiresReplace(),
+			},
+			Validators: stringValidators(f),
+		}
+	}
+
 	// ID field: always computed string, preserved across plan/apply cycles.
 	if f.IsID {
 		return schema.StringAttribute{

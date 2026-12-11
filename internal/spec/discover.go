@@ -179,13 +179,25 @@ func buildResourceSpec(name, singular string, listInfo, itemInfo *pathInfo) (*Re
 	if listInfo != nil && listInfo.item.Post != nil {
 		writeFields = extractRequestBodyFields(listInfo.item.Post)
 	}
-	fields, err := buildFieldSpecs(itemSchema, name, writeFields)
+	key, _, err := primaryKey(itemSchema)
+	if err != nil {
+		return nil, err
+	}
+	fields, err := buildKeyedFieldSpecs(itemSchema, name, writeFields, key)
 	if err != nil {
 		return nil, err
 	}
 	rs.Fields = fields
 
+	// The identity attribute; "id" when no property is the identity, as before x-primary-key, so
+	// such a resource keeps failing at read time with a missing-ID error.
 	rs.IDField = "id"
+	for _, f := range fields {
+		if f.IsID {
+			rs.IDField = f.Name
+			break
+		}
+	}
 
 	return rs, nil
 }

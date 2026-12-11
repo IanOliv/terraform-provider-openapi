@@ -1,0 +1,135 @@
+openapi: "3.0.3"
+info:
+  title: API with resources keyed by a property other than id
+  version: "1"
+paths:
+  # Teams are keyed by a slug the client chooses; id is an ordinary server-assigned attribute.
+  /api/v1/teams/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Team"
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TeamWrite"
+      responses:
+        "201":
+          description: Created
+  /api/v1/teams/{slug}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Team"
+    patch:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TeamWrite"
+      responses:
+        "200":
+          description: OK
+    delete:
+      responses:
+        "204":
+          description: Deleted
+  # Tokens are keyed by an integer serial the server assigns, renamed to the attribute number.
+  /api/v1/tokens/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Token"
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TokenWrite"
+      responses:
+        "201":
+          description: Created
+  /api/v1/tokens/{serial}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Token"
+    patch:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TokenWrite"
+      responses:
+        "200":
+          description: OK
+    delete:
+      responses:
+        "204":
+          description: Deleted
+components:
+  schemas:
+    TeamWrite:
+      type: object
+      required: [slug, name]
+      properties:
+        slug:
+          type: string
+        name:
+          type: string
+        size:
+          type: integer
+    Team:
+      type: object
+      x-primary-key: slug
+      required: [slug, name]
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        slug:
+          type: string
+        name:
+          type: string
+        size:
+          type: integer
+    TokenWrite:
+      type: object
+      properties:
+        label:
+          type: string
+    Token:
+      type: object
+      x-primary-key: serial
+      properties:
+        serial:
+          type: integer
+          readOnly: true
+          x-tf-field-name: number
+        id:
+          type: integer
+          readOnly: true
+        label:
+          type: string

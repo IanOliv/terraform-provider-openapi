@@ -18,6 +18,19 @@ func buildFieldSpecs(
 	resourceName string,
 	writeFields map[string]bool,
 ) ([]*FieldSpec, error) {
+	return buildKeyedFieldSpecs(schema, resourceName, writeFields, "")
+}
+
+// buildKeyedFieldSpecs is buildFieldSpecs with the identity declared by x-primary-key. key is the
+// OAS name of the identity property, or empty when the extension is absent. With a key, the
+// identity keeps its x-tf-field-name, a property named "id" is an ordinary attribute and the
+// rules reserving the name "id" do not apply; without one, the legacy "id" rules hold.
+func buildKeyedFieldSpecs(
+	schema *base.Schema,
+	resourceName string,
+	writeFields map[string]bool,
+	key string,
+) ([]*FieldSpec, error) {
 	if schema == nil || schema.Properties == nil {
 		return nil, nil
 	}
@@ -44,10 +57,11 @@ func buildFieldSpecs(
 	for _, f := range fields {
 		automatic := toSnakeCase(f.OASName)
 		switch {
-		case automatic == "id" && f.Name != "id":
+		case key == "" && automatic == "id" && f.Name != "id":
 			return nil, fmt.Errorf("property %q is the resource identifier; its attribute name "+
-				"stays \"id\", remove %s %q", f.OASName, extFieldName, f.Name)
-		case automatic != "id" && f.Name == "id":
+				"stays \"id\", remove %s %q or declare the identifier with %s",
+				f.OASName, extFieldName, f.Name, extPrimaryKey)
+		case key == "" && automatic != "id" && f.Name == "id":
 			return nil, fmt.Errorf("property %q: %s \"id\" is reserved for the resource "+
 				"identifier; choose another name", f.OASName, extFieldName)
 		case automatic != "timeouts" && f.Name == "timeouts":
@@ -61,6 +75,21 @@ func buildFieldSpecs(
 	}
 	if err := checkAttributeNames(fields, ""); err != nil {
 		return nil, err
+	}
+
+	if key != "" {
+		for _, f := range fields {
+			if f.OASName != key {
+				continue
+			}
+			if err := checkIdentityType(f, extPrimaryKey); err != nil {
+				return nil, err
+			}
+			f.IsID = true
+			f.PrimaryKey = true
+			break
+		}
+		return fields, nil
 	}
 
 	for _, f := range fields {

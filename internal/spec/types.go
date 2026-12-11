@@ -10,7 +10,11 @@ type FieldSpec struct {
 
 	Name    string // Terraform attribute name (snake_case)
 	OASName string // original OAS3 property name (camelCase)
-	IsID    bool   // field named "id"; x-primary-key will supersede this when implemented
+	IsID    bool   // resource identity: the x-primary-key property, else the field named "id"
+
+	// PrimaryKey is true when the identity was declared by x-primary-key. A writable property
+	// declared this way is set by the user instead of being computed.
+	PrimaryKey bool `json:",omitempty"`
 
 	// Type
 
@@ -67,7 +71,7 @@ type ResourceSpec struct {
 
 	SingularName string // used for resource type names, e.g. "linux_vm_instance"
 	PluralName   string // used for data source type names e.g. "linux_vm_instances"
-	IDField      string // name of the ID field, default "id"
+	IDField      string // Terraform attribute of the identity, default "id"
 
 	// Paths
 

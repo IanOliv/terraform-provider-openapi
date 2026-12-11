@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -128,10 +129,16 @@ func (self *DynamicResource) Create(
 
 	body := attrMapToJSON(plan.Attributes(), self.spec.Fields)
 	for _, f := range self.spec.Fields {
-		if f.IsID && !f.Writable {
-			delete(body, f.OASName) // server assigns the ID, strip it from the POST body
-			break
+		if !f.IsID {
+			continue
 		}
+		if !f.Writable {
+			delete(body, f.OASName) // server assigns the ID, strip it from the POST body
+		} else if err := identityToAPI(body, f); err != nil {
+			resp.Diagnostics.AddAttributeError(path.Root(f.Name), "Invalid "+f.Name, err.Error())
+			return
+		}
+		break
 	}
 
 	raw, err := self.client.Create(ctx, self.spec.ListPath, body)
@@ -143,7 +150,7 @@ func (self *DynamicResource) Create(
 	}
 
 	tflog.Debug(ctx, fmt.Sprintf("Created %s successfully", self.spec.SingularName),
-		map[string]any{"id": raw[self.spec.IDField]})
+		map[string]any{"id": raw[self.identityOASName()]})
 
 	state, diags := self.buildStateWithTimeouts(raw, timeoutsBlock)
 	resp.Diagnostics.Append(diags...)
@@ -307,6 +314,32 @@ func (self *DynamicResource) ImportState(
 		return
 	}
 	resource.ImportStatePassthroughID(ctx, path.Root(self.spec.IDField), req, resp)
+}
+
+// identityOASName returns the OAS property name of the identity, or IDField when no property is
+// the identity.
+func (self *DynamicResource) identityOASName() string {
+	for _, f := range self.spec.Fields {
+		if f.IsID {
+			return f.OASName
+		}
+	}
+	return self.spec.IDField
+}
+
+// identityToAPI converts a user-set identity, held as a Terraform string, back to the API type
+// of its property in a request body. An integer identity must parse as an integer.
+func identityToAPI(body map[string]any, f *spec.FieldSpec) error {
+	v, ok := body[f.OASName].(string)
+	if !ok || f.Type != "integer" {
+		return nil
+	}
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		return fmt.Errorf("%s is an integer property of the API; %q is not an integer", f.Name, v)
+	}
+	body[f.OASName] = n
+	return nil
 }
 
 // buildStateWithTimeouts builds a types.Object combining the API response fields and the

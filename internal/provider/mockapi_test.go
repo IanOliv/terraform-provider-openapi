@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,25 +25,42 @@ import (
 
 // recordedRequest is one request received by a crudServer.
 type recordedRequest struct {
-	Method        string
-	Path          string
+	Method string
+	// Path is the decoded request path.
+	Path string
+	// RawPath is the path as sent on the wire, with its percent-encoding.
+	RawPath       string
 	Authorization string
 	// Body is the decoded JSON object body; nil when the request had no JSON object body.
 	Body map[string]any
 }
 
-// crudServer is a generic in-memory REST API for acceptance tests. It serves a collection
-// endpoint (GET list, POST create) and an item endpoint (GET, PATCH, PUT, DELETE) under
-// basePath for every registered collection, assigns integer ids, and records every request with
-// its method, path and Authorization header.
+// collectionKind describes how the items of a collection are identified.
+type collectionKind struct {
+	// field is the item property that holds the key.
+	field string
+	// clientAssigned is true when the client sends the key in the create body; otherwise the
+	// server assigns an integer.
+	clientAssigned bool
+}
+
+// crudServer is a generic in-memory REST API for acceptance tests. Under basePath it serves, for
+// every registered collection, a collection endpoint (GET list, POST create) and an item endpoint
+// (GET, PATCH, PUT, DELETE). Collections nest below an item of another collection, as in
+// /api/v1/projects/{project}/variables/{key}/, at any depth. Items are keyed by "id", an integer
+// the server assigns, unless withKey declares another key. Every item also gets a server-assigned
+// integer "id". Every request is recorded with its method, path and Authorization header.
 type crudServer struct {
 	srv      *httptest.Server
 	basePath string
 	token    string // expected bearer token; empty accepts any request
 
-	mu          sync.Mutex
-	nextID      int
-	collections map[string]map[int]map[string]any
+	mu     sync.Mutex
+	nextID int
+	kinds  map[string]collectionKind
+	// collections maps a collection path below basePath, such as "vms" or
+	// "projects/1/variables", to its items by key.
+	collections map[string]map[string]map[string]any
 	requests    []recordedRequest
 	failStatus  int
 	failBody    string
@@ -54,14 +72,25 @@ func newCRUDServer(t *testing.T, token string, collections ...string) *crudServe
 	s := &crudServer{
 		basePath:    "/api/v1/",
 		token:       token,
-		collections: map[string]map[int]map[string]any{},
+		kinds:       map[string]collectionKind{},
+		collections: map[string]map[string]map[string]any{},
 	}
 	for _, c := range collections {
-		s.collections[c] = map[int]map[string]any{}
+		s.kinds[c] = collectionKind{field: "id"}
+		s.collections[c] = map[string]map[string]any{}
 	}
 	s.srv = httptest.NewServer(http.HandlerFunc(s.handle))
 	t.Cleanup(s.srv.Close)
 	return s
+}
+
+// withKey makes a registered collection keyed by field: sent by the client when clientAssigned,
+// otherwise an integer assigned by the server. It returns the server for chaining.
+func (self *crudServer) withKey(collection, field string, clientAssigned bool) *crudServer {
+	self.mu.Lock()
+	defer self.mu.Unlock()
+	self.kinds[collection] = collectionKind{field: field, clientAssigned: clientAssigned}
+	return self
 }
 
 // URL returns the base URL of the mock API.
@@ -81,31 +110,42 @@ func (self *crudServer) Requests() []recordedRequest {
 	return append([]recordedRequest(nil), self.requests...)
 }
 
-// Count returns the number of stored items in a collection.
+// Count returns the number of stored items in a collection path, e.g. "vms" or
+// "projects/1/variables".
 func (self *crudServer) Count(collection string) int {
 	self.mu.Lock()
 	defer self.mu.Unlock()
 	return len(self.collections[collection])
 }
 
-// Items returns a copy of the stored items of a collection ordered by id.
+// Items returns a copy of the stored items of a collection path ordered by key.
 func (self *crudServer) Items(collection string) []map[string]any {
 	self.mu.Lock()
 	defer self.mu.Unlock()
 	return self.sortedItems(collection)
 }
 
-func (self *crudServer) sortedItems(collection string) []map[string]any {
-	ids := make([]int, 0, len(self.collections[collection]))
-	for id := range self.collections[collection] {
-		ids = append(ids, id)
+// lessKey orders keys numerically when both are integers, otherwise lexically.
+func lessKey(a, b string) bool {
+	na, errA := strconv.Atoi(a)
+	nb, errB := strconv.Atoi(b)
+	if errA == nil && errB == nil {
+		return na < nb
 	}
-	sort.Ints(ids)
-	out := make([]map[string]any, 0, len(ids))
-	for _, id := range ids {
+	return a < b
+}
+
+func (self *crudServer) sortedItems(collection string) []map[string]any {
+	keys := make([]string, 0, len(self.collections[collection]))
+	for k := range self.collections[collection] {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return lessKey(keys[i], keys[j]) })
+	out := make([]map[string]any, 0, len(keys))
+	for _, k := range keys {
 		item := map[string]any{}
-		for k, v := range self.collections[collection][id] {
-			item[k] = v
+		for field, v := range self.collections[collection][k] {
+			item[field] = v
 		}
 		out = append(out, item)
 	}
@@ -116,6 +156,56 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// splitEscaped splits an escaped path below basePath into decoded segments. ok is false when a
+// segment cannot be decoded or is empty.
+func splitEscaped(rest string) ([]string, bool) {
+	raw := strings.Split(strings.Trim(rest, "/"), "/")
+	parts := make([]string, 0, len(raw))
+	for _, seg := range raw {
+		v, err := url.PathUnescape(seg)
+		if err != nil || v == "" {
+			return nil, false
+		}
+		parts = append(parts, v)
+	}
+	return parts, true
+}
+
+// collectionAt returns the items of the collection path parts, creating the map of a nested
+// collection when its parent item exists. ok is false for an unknown collection or parent.
+func (self *crudServer) collectionAt(parts []string) (map[string]map[string]any, bool) {
+	if _, ok := self.kinds[parts[len(parts)-1]]; !ok {
+		return nil, false
+	}
+	name := strings.Join(parts, "/")
+	if items, ok := self.collections[name]; ok {
+		return items, true
+	}
+	if len(parts) == 1 {
+		return nil, false
+	}
+	parent, ok := self.collectionAt(parts[:len(parts)-2])
+	if !ok {
+		return nil, false
+	}
+	if _, ok := parent[parts[len(parts)-2]]; !ok {
+		return nil, false
+	}
+	items := map[string]map[string]any{}
+	self.collections[name] = items
+	return items, true
+}
+
+// hasChildren reports whether any nested collection below the item path holds items.
+func (self *crudServer) hasChildren(itemPath string) bool {
+	for name, items := range self.collections {
+		if strings.HasPrefix(name, itemPath+"/") && len(items) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (self *crudServer) handle(w http.ResponseWriter, r *http.Request) {
@@ -133,6 +223,7 @@ func (self *crudServer) handle(w http.ResponseWriter, r *http.Request) {
 	self.requests = append(self.requests, recordedRequest{
 		Method:        r.Method,
 		Path:          r.URL.Path,
+		RawPath:       r.URL.EscapedPath(),
 		Authorization: r.Header.Get("Authorization"),
 		Body:          recorded,
 	})
@@ -149,48 +240,47 @@ func (self *crudServer) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rest, ok := strings.CutPrefix(r.URL.Path, self.basePath)
+	rest, ok := strings.CutPrefix(r.URL.EscapedPath(), self.basePath)
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	parts := strings.Split(strings.Trim(rest, "/"), "/")
-	items, ok := self.collections[parts[0]]
-	if !ok || len(parts) > 2 {
+	parts, ok := splitEscaped(rest)
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
 
-	if len(parts) == 1 {
+	if len(parts)%2 == 1 {
+		items, ok := self.collectionAt(parts)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
 		switch r.Method {
 		case http.MethodGet:
-			writeJSON(w, http.StatusOK, self.sortedItems(parts[0]))
+			writeJSON(w, http.StatusOK, self.sortedItems(strings.Join(parts, "/")))
 		case http.MethodPost:
-			body := map[string]any{}
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "invalid JSON"})
-				return
-			}
-			self.nextID++
-			body["id"] = self.nextID
-			items[self.nextID] = body
-			writeJSON(w, http.StatusCreated, body)
+			self.create(w, r, items, self.kinds[parts[len(parts)-1]])
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
 		return
 	}
 
-	id, err := strconv.Atoi(parts[1])
-	if err != nil {
+	collection := parts[:len(parts)-1]
+	key := parts[len(parts)-1]
+	items, ok := self.collectionAt(collection)
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
-	item, found := items[id]
+	item, found := items[key]
 	if !found {
 		http.NotFound(w, r)
 		return
 	}
+	kind := self.kinds[collection[len(collection)-1]]
 	switch r.Method {
 	case http.MethodGet:
 		writeJSON(w, http.StatusOK, item)
@@ -200,6 +290,7 @@ func (self *crudServer) handle(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "invalid JSON"})
 			return
 		}
+		keyValue, id := item[kind.field], item["id"]
 		for k, v := range body {
 			if v == nil {
 				delete(item, k)
@@ -207,14 +298,51 @@ func (self *crudServer) handle(w http.ResponseWriter, r *http.Request) {
 			}
 			item[k] = v
 		}
-		item["id"] = id
+		item[kind.field], item["id"] = keyValue, id
 		writeJSON(w, http.StatusOK, item)
 	case http.MethodDelete:
-		delete(items, id)
+		if self.hasChildren(strings.Join(parts, "/")) {
+			writeJSON(w, http.StatusConflict, map[string]any{"detail": "item has children"})
+			return
+		}
+		delete(items, key)
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
+}
+
+// create stores the POST body as a new item of a collection, keyed as the collection's kind says.
+func (self *crudServer) create(
+	w http.ResponseWriter,
+	r *http.Request,
+	items map[string]map[string]any,
+	kind collectionKind,
+) {
+	body := map[string]any{}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "invalid JSON"})
+		return
+	}
+	self.nextID++
+	key := strconv.Itoa(self.nextID)
+	if kind.clientAssigned {
+		v, ok := body[kind.field].(string)
+		if !ok || v == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"detail": kind.field + " is required"})
+			return
+		}
+		if _, dup := items[v]; dup {
+			writeJSON(w, http.StatusConflict, map[string]any{"detail": kind.field + " exists"})
+			return
+		}
+		key = v
+	} else {
+		body[kind.field] = self.nextID
+	}
+	body["id"] = self.nextID
+	items[key] = body
+	writeJSON(w, http.StatusCreated, body)
 }
 
 // --- acceptance test provider factories ----------------------------------------------------------
