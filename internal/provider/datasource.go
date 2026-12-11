@@ -94,6 +94,7 @@ func (self *DynamicDataSource) Read(
 	if !clientConfigured(self.client, self.typeName, &resp.Diagnostics) {
 		return
 	}
+	ctx = withResourceAuth(ctx, self.spec.Auth)
 
 	if self.spec.ListPath == "" {
 		resp.Diagnostics.AddError(

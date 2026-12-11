@@ -88,10 +88,19 @@ func scrubToken(raw []byte, token string) []byte {
 	return bytes.ReplaceAll(raw, []byte(token), []byte("[REDACTED]"))
 }
 
-// redactJSON scrubs the token, then, when raw is JSON, redacts sensitive keys and re-marshals
-// it indented. Non-JSON input is returned with only the token scrubbed.
-func redactJSON(raw []byte, token string) []byte {
-	raw = scrubToken(raw, token)
+// scrubSecrets replaces every literal occurrence of each non-empty secret in raw with
+// "[REDACTED]", in the order given; callers list longer secrets first.
+func scrubSecrets(raw []byte, secrets []string) []byte {
+	for _, s := range secrets {
+		raw = scrubToken(raw, s)
+	}
+	return raw
+}
+
+// redactJSON scrubs the secrets, such as the token, then, when raw is JSON, redacts sensitive
+// keys and re-marshals it indented. Non-JSON input is returned with only the secrets scrubbed.
+func redactJSON(raw []byte, secrets ...string) []byte {
+	raw = scrubSecrets(raw, secrets)
 	var data any
 	if json.Unmarshal(raw, &data) != nil {
 		return raw
@@ -101,5 +110,5 @@ func redactJSON(raw []byte, token string) []byte {
 	if err != nil {
 		return raw
 	}
-	return scrubToken(result, token)
+	return scrubSecrets(result, secrets)
 }

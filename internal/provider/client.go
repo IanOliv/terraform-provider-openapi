@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -27,33 +28,121 @@ type Client struct {
 	resty    *resty.Client
 	okLevel  string
 	koLevel  string
+	// auth selects the credentials and headers of each request; nil sends only the token.
+	auth *authSettings
+	// secrets are scrubbed from every error and log; queryKeys matches API keys in URLs.
+	secrets   []string
+	queryKeys *regexp.Regexp
+}
+
+// userAgentPrefix starts the User-Agent of every request; the provider version follows.
+const userAgentPrefix = "terraform-provider-openapi/"
+
+// clientOptions are the settings a Client is built from.
+type clientOptions struct {
+	host, token, okLevel, koLevel, version string
+	insecure                               bool
+	auth                                   *authSettings
 }
 
 // NewClient creates a resty-backed Client configured with auth and TLS settings.
 // No global HTTP timeout is set; context deadlines are the sole enforcement mechanism.
 func NewClient(host, token string, insecure bool, okLevel, koLevel string) (*Client, error) {
-	if okLevel == "" {
-		okLevel = "TRACE"
+	return newClient(clientOptions{
+		host: host, token: token, insecure: insecure, okLevel: okLevel, koLevel: koLevel,
+	})
+}
+
+// newClient creates a Client. Without credentials the token is the bearer token of every
+// request; with credentials each request carries what its operation's security requirement
+// selects, and the token only stands in for http bearer schemes without a credential.
+func newClient(o clientOptions) (*Client, error) {
+	if o.okLevel == "" {
+		o.okLevel = "TRACE"
 	}
-	if koLevel == "" {
-		koLevel = "ERROR"
+	if o.koLevel == "" {
+		o.koLevel = "ERROR"
 	}
+	if o.version == "" {
+		o.version = "dev"
+	}
+	auth := o.auth
+	if auth == nil {
+		auth = &authSettings{}
+	}
+	auth.token = o.token
 
 	rc := resty.New()
-	rc.SetBaseURL(host)
-	rc.SetTLSClientConfig(&tls.Config{InsecureSkipVerify: insecure}) //nolint:gosec
-	if token != "" {
-		rc.SetAuthToken(token)
+	rc.SetBaseURL(o.host)
+	rc.SetTLSClientConfig(&tls.Config{InsecureSkipVerify: o.insecure}) //nolint:gosec
+	rc.SetHeader("User-Agent", userAgentPrefix+o.version)
+	if o.token != "" && !auth.specDriven() {
+		rc.SetAuthToken(o.token)
 	}
 
 	return &Client{
-		host:     host,
-		token:    token,
-		insecure: insecure,
-		resty:    rc,
-		okLevel:  okLevel,
-		koLevel:  koLevel,
+		host:      o.host,
+		token:     o.token,
+		insecure:  o.insecure,
+		resty:     rc,
+		okLevel:   o.okLevel,
+		koLevel:   o.koLevel,
+		auth:      auth,
+		secrets:   auth.secrets(),
+		queryKeys: auth.queryRedaction(),
 	}, nil
+}
+
+// requestAuth selects what a request of the named operation carries, from the operations the
+// context records. Without credentials and headers nothing is needed. An error means no request
+// may be made.
+func (self *Client) requestAuth(ctx context.Context, name string) (*requestAuth, error) {
+	if !self.auth.active() {
+		return nil, nil
+	}
+	ra, ok := resourceAuthFrom(ctx)
+	if !ok {
+		return nil, errNoOperation
+	}
+	return self.auth.prepare(name, pick(ra, name))
+}
+
+// newRequest starts a request carrying the context and the selected authentication.
+func (self *Client) newRequest(ctx context.Context, ra *requestAuth) *resty.Request {
+	r := self.resty.R().SetContext(ctx)
+	ra.apply(r)
+	return r
+}
+
+// scrub removes every secret and every query string API key from text.
+func (self *Client) scrub(text string) string {
+	text = string(scrubSecrets([]byte(text), self.secrets))
+	if self.queryKeys != nil {
+		text = self.queryKeys.ReplaceAllString(text, "${1}[REDACTED]")
+	}
+	return text
+}
+
+// redactedError is an error whose text had secrets removed; it still unwraps to the original.
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (self *redactedError) Error() string { return self.msg }
+func (self *redactedError) Unwrap() error { return self.err }
+
+// sanitize returns err with every secret removed from its text. Transport errors quote the full
+// request URL, query string included.
+func (self *Client) sanitize(err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	if clean := self.scrub(msg); clean != msg {
+		return &redactedError{msg: clean, err: err}
+	}
+	return err
 }
 
 // Create POSTs body to path and returns the decoded response.
@@ -62,8 +151,12 @@ func (self *Client) Create(
 	path string,
 	body map[string]any,
 ) (map[string]any, error) {
+	ra, err := self.requestAuth(ctx, opCreate)
+	if err != nil {
+		return nil, fmt.Errorf("POST %s: %w", path, err)
+	}
 	var result map[string]any
-	resp, err := self.resty.R().SetContext(ctx).SetBody(body).SetResult(&result).Post(path)
+	resp, err := self.newRequest(ctx, ra).SetBody(body).SetResult(&result).Post(path)
 	if err = self.handle(ctx, resp, err, http.StatusCreated, http.StatusOK); err != nil {
 		return nil, fmt.Errorf("POST %s: %w", path, err)
 	}
@@ -73,12 +166,16 @@ func (self *Client) Create(
 // Read GETs path and returns the decoded response. Returns found=false on 404.
 // readTimeout is applied as a per-call sub-context deadline (bounded by the parent ctx deadline).
 func (self *Client) Read(ctx context.Context, path string, readTimeout time.Duration) (map[string]any, bool, error) {
+	ra, err := self.requestAuth(ctx, opRead)
+	if err != nil {
+		return nil, false, fmt.Errorf("GET %s: %w", path, err)
+	}
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
 	var result map[string]any
-	resp, err := self.resty.R().SetContext(ctx).SetResult(&result).Get(path)
+	resp, err := self.newRequest(ctx, ra).SetResult(&result).Get(path)
 	if err != nil {
-		return nil, false, fmt.Errorf("GET %s: %w", path, err)
+		return nil, false, fmt.Errorf("GET %s: %w", path, self.sanitize(err))
 	}
 	if resp.StatusCode() == http.StatusNotFound {
 		self.logCall(ctx, self.okLevel, resp, nil)
@@ -96,8 +193,12 @@ func (self *Client) Update(
 	path, method string,
 	body map[string]any,
 ) (map[string]any, error) {
+	ra, err := self.requestAuth(ctx, opUpdate)
+	if err != nil {
+		return nil, fmt.Errorf("%s %s: %w", method, path, err)
+	}
 	var result map[string]any
-	resp, err := self.resty.R().SetContext(ctx).SetBody(body).SetResult(&result).Execute(method, path)
+	resp, err := self.newRequest(ctx, ra).SetBody(body).SetResult(&result).Execute(method, path)
 	if err = self.handle(ctx, resp, err, http.StatusOK); err != nil {
 		return nil, fmt.Errorf("%s %s: %w", method, path, err)
 	}
@@ -109,10 +210,14 @@ func (self *Client) Update(
 // keys (e.g. {"results": [...]} or {"items": [...]}).
 // readTimeout is applied as a per-call sub-context deadline (bounded by the parent ctx deadline).
 func (self *Client) List(ctx context.Context, path string, readTimeout time.Duration) ([]map[string]any, error) {
+	ra, err := self.requestAuth(ctx, opList)
+	if err != nil {
+		return nil, fmt.Errorf("GET %s: %w", path, err)
+	}
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
 	var raw any
-	resp, err := self.resty.R().SetContext(ctx).SetResult(&raw).Get(path)
+	resp, err := self.newRequest(ctx, ra).SetResult(&raw).Get(path)
 	if err = self.handle(ctx, resp, err, http.StatusOK); err != nil {
 		return nil, fmt.Errorf("GET %s: %w", path, err)
 	}
@@ -152,11 +257,19 @@ func extractList(v any) []map[string]any {
 // All sleeps respect context cancellation so the x-timeout deadline is honoured.
 // Copied/modified from aria provider internal/provider/utils_client_core.go DeleteIt().
 func (self *Client) Delete(ctx context.Context, path string, readTimeout time.Duration) error {
+	// Both the DELETE and the polling GET must be authorised before the first request.
+	ra, err := self.requestAuth(ctx, opDelete)
+	if err != nil {
+		return fmt.Errorf("DELETE %s: %w", path, err)
+	}
+	if _, err := self.requestAuth(ctx, opRead); err != nil {
+		return fmt.Errorf("DELETE %s poll: %w", path, err)
+	}
 	for attempt := 0; attempt <= conflictMaxAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("DELETE %s: %w", path, err)
 		}
-		resp, err := self.resty.R().SetContext(ctx).Delete(path)
+		resp, err := self.newRequest(ctx, ra).Delete(path)
 		if err == nil && resp != nil && resp.StatusCode() == http.StatusNotFound {
 			self.logCall(ctx, self.okLevel, resp, nil)
 			return nil
@@ -206,11 +319,13 @@ func (self *Client) handle(
 	expected ...int,
 ) error {
 	if err != nil {
+		err = self.sanitize(err)
 		self.logCall(ctx, self.koLevel, resp, err)
 		return err
 	}
 	if !codeIn(resp.StatusCode(), expected) {
-		err = fmt.Errorf("HTTP %d: %s", resp.StatusCode(), errorBody(resp.Body(), self.token))
+		err = fmt.Errorf("HTTP %d: %s", resp.StatusCode(),
+			self.scrub(errorBody(resp.Body(), self.secretsWithToken()...)))
 	}
 	level := self.okLevel
 	if err != nil {
@@ -224,11 +339,20 @@ func (self *Client) handle(
 // Terraform diagnostic.
 const maxErrorBodyBytes = 4096
 
-// errorBody returns the response body for an error message. The client's own token is scrubbed
-// from any body, sensitive JSON keys are redacted with the same rules as the logs, JSON is
-// compacted, and the text is truncated to maxErrorBodyBytes.
-func errorBody(body []byte, token string) string {
-	body = scrubToken(body, token)
+// secretsWithToken returns the scrub list, which always holds the token when one is set.
+func (self *Client) secretsWithToken() []string {
+	if len(self.secrets) == 0 {
+		return []string{self.token}
+	}
+	return self.secrets
+}
+
+// errorBody returns the response body for an error message. Every secret, such as the client's
+// token or a configured credential, is scrubbed from any body, sensitive JSON keys are redacted
+// with the same rules as the logs, JSON is compacted, and the text is truncated to
+// maxErrorBodyBytes.
+func errorBody(body []byte, secrets ...string) string {
+	body = scrubSecrets(body, secrets)
 	text := string(body)
 	var data any
 	if json.Unmarshal(body, &data) == nil {
@@ -236,7 +360,7 @@ func errorBody(body []byte, token string) string {
 		enc := json.NewEncoder(&buf)
 		enc.SetEscapeHTML(false)
 		if enc.Encode(redactSensitiveKeys(data)) == nil {
-			text = string(scrubToken(buf.Bytes(), token))
+			text = string(scrubSecrets(buf.Bytes(), secrets))
 		}
 	}
 	text = strings.TrimSpace(text)
@@ -254,7 +378,7 @@ func errorBody(body []byte, token string) string {
 // Copied/modified from aria provider internal/provider/utils_client_core.go LogAPIResponseInfo().
 func (self *Client) logCall(ctx context.Context, level string, resp *resty.Response, err error) {
 	if resp == nil {
-		fields := map[string]any{"error": fmt.Sprintf("%v", err)}
+		fields := map[string]any{"error": self.scrub(fmt.Sprintf("%v", err))}
 		tflog.Error(ctx, "API call failed (no response)", fields)
 		return
 	}
@@ -264,18 +388,18 @@ func (self *Client) logCall(ctx context.Context, level string, resp *resty.Respo
 	if reqErr != nil {
 		requestBody = []byte("<body>")
 	}
-	requestBody = redactJSON(requestBody, self.token)
-	responseBody := redactJSON(resp.Body(), self.token)
+	requestBody = redactJSON(requestBody, self.secretsWithToken()...)
+	responseBody := redactJSON(resp.Body(), self.secretsWithToken()...)
 
 	errStr := "<nil>"
 	if err != nil {
-		errStr = err.Error()
+		errStr = self.scrub(err.Error())
 	}
 
 	msg := strings.Join([]string{
 		"",
 		"Request Info:",
-		fmt.Sprintf("  URL         : %s", req.URL),
+		fmt.Sprintf("  URL         : %s", self.scrub(req.URL)),
 		fmt.Sprintf("  Method      : %s", req.Method),
 		fmt.Sprintf("  Body        : %s", requestBody),
 		"Response Info:",
@@ -285,6 +409,7 @@ func (self *Client) logCall(ctx context.Context, level string, resp *resty.Respo
 		fmt.Sprintf("  Time        : %s", resp.Time()),
 		fmt.Sprintf("  Body        : %s", responseBody),
 	}, "\n")
+	msg = self.scrub(msg)
 
 	switch level {
 	case "DEBUG":

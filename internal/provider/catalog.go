@@ -39,6 +39,38 @@ type catalog struct {
 	services []string
 	// entries are ordered by service name, then by singular resource name.
 	entries []catalogEntry
+	// schemes holds the security schemes of every service by service name; the empty name in
+	// legacy mode.
+	schemes map[string]map[string]*spec.SecurityScheme
+}
+
+// serviceSchemes returns the security schemes of a service; never nil.
+func (self *catalog) serviceSchemes(service string) map[string]*spec.SecurityScheme {
+	if s, ok := self.schemes[service]; ok && s != nil {
+		return s
+	}
+	return map[string]*spec.SecurityScheme{}
+}
+
+// declaredHeaders returns the header parameters declared by any operation of the service's
+// resources, keyed by lower-cased name. The value is the first declared spelling in catalog
+// order.
+func (self *catalog) declaredHeaders(service string) map[string]string {
+	out := map[string]string{}
+	for _, e := range self.entries {
+		if e.Service != service {
+			continue
+		}
+		for _, op := range e.Spec.Auth.Operations() {
+			for _, h := range op.Headers {
+				key := strings.ToLower(h.Name)
+				if _, ok := out[key]; !ok {
+					out[key] = h.Name
+				}
+			}
+		}
+	}
+	return out
 }
 
 // catalogService is the input of buildCatalog for one service.
@@ -49,6 +81,8 @@ type catalogService struct {
 	Prefix string
 	// Specs are the resources discovered for the service.
 	Specs []*spec.ResourceSpec
+	// Schemes are the security schemes of the service's spec.
+	Schemes map[string]*spec.SecurityScheme
 }
 
 // typeNames returns the resource and data source type names of a resource, following ADR 0012:
@@ -78,7 +112,7 @@ func buildCatalog(prefix string, manifestMode bool, services []catalogService) (
 	copy(sorted, services)
 	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
 
-	c := &catalog{manifestMode: manifestMode}
+	c := &catalog{manifestMode: manifestMode, schemes: map[string]map[string]*spec.SecurityScheme{}}
 	manifestDataSource := prefix + "_manifest"
 	resourceOwners := map[string]catalogEntry{}
 	dataSourceOwners := map[string]catalogEntry{}
@@ -87,6 +121,7 @@ func buildCatalog(prefix string, manifestMode bool, services []catalogService) (
 		if manifestMode {
 			c.services = append(c.services, svc.Name)
 		}
+		c.schemes[svc.Name] = svc.Schemes
 		specs := make([]*spec.ResourceSpec, len(svc.Specs))
 		copy(specs, svc.Specs)
 		sort.SliceStable(specs, func(i, j int) bool {

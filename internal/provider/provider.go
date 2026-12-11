@@ -3,6 +3,7 @@ package provider
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -44,6 +45,8 @@ type OpenAPIProvider struct {
 type clientSettings struct {
 	service, url, token, okLevel, koLevel string
 	insecure                              bool
+	// authDigest summarises the credentials and headers.
+	authDigest [sha256.Size]byte
 }
 
 type OpenAPIProviderModel struct {
@@ -55,6 +58,8 @@ type OpenAPIProviderModel struct {
 	KOLevel     types.String `tfsdk:"ko_api_calls_log_level"`
 	UntypedMode types.String `tfsdk:"untyped_mode"`
 	Service     types.String `tfsdk:"service"`
+	Credentials types.Map    `tfsdk:"credentials"`
+	Headers     types.Map    `tfsdk:"headers"`
 }
 
 // Metadata sets the provider type name.
@@ -90,6 +95,31 @@ func (self *OpenAPIProvider) Schema(
 					"OPENAPI_<SERVICE>_TOKEN in manifest mode.",
 				Optional:  true,
 				Sensitive: true,
+			},
+			"credentials": pfschema.MapAttribute{
+				MarkdownDescription: "Credentials by security scheme name, as declared in " +
+					"`components.securitySchemes` of the OpenAPI spec (of the bound service in " +
+					"manifest mode): the token of an http bearer scheme, the key of an apiKey " +
+					"scheme, `user:password` for an http basic scheme. When at least one " +
+					"credential is set, each request carries the credentials selected by the " +
+					"`security` requirement of its operation, and `token` stands in for http " +
+					"bearer schemes without an entry. Without any credential, `token` is sent " +
+					"as a bearer token on every request and the spec's security is ignored. " +
+					"Each key may also be provided via OPENAPI_CREDENTIAL_<NAME>, or " +
+					"OPENAPI_<SERVICE>_CREDENTIAL_<NAME> in manifest mode.",
+				ElementType: types.StringType,
+				Optional:    true,
+				Sensitive:   true,
+			},
+			"headers": pfschema.MapAttribute{
+				MarkdownDescription: "Values of `in: header` parameters by header name " +
+					"(case-insensitive). A header is sent only on the operations that declare " +
+					"it; once any header is set, a required header without a value is an error " +
+					"before the request. Each key may also be provided via " +
+					"OPENAPI_HEADER_<NAME>, or OPENAPI_<SERVICE>_HEADER_<NAME> in manifest mode.",
+				ElementType: types.StringType,
+				Optional:    true,
+				Sensitive:   true,
 			},
 			"insecure": pfschema.BoolAttribute{
 				MarkdownDescription: "Skip TLS certificate verification. " +
@@ -229,9 +259,14 @@ func (self *OpenAPIProvider) Configure(
 		koLevel = config.KOLevel.ValueString()
 	}
 
+	auth, ok := self.resolveAuth(config, service, envPrefix, &resp.Diagnostics)
+	if !ok {
+		return
+	}
+
 	settings := clientSettings{
 		service: service, url: url, token: token, okLevel: okLevel, koLevel: koLevel,
-		insecure: insecure,
+		insecure: insecure, authDigest: auth.digest(),
 	}
 	if !self.claim(settings) {
 		resp.Diagnostics.AddError(
@@ -247,12 +282,18 @@ func (self *OpenAPIProvider) Configure(
 	}
 
 	tflog.Debug(ctx, "Creating OpenAPI client", map[string]any{
-		"url":      spec.RedactURL(url),
-		"insecure": insecure,
-		"service":  service,
+		"url":                spec.RedactURL(url),
+		"insecure":           insecure,
+		"service":            service,
+		"credential_schemes": sortedKeys(auth.credentials),
+		"configured_headers": sortedKeys(auth.headers),
+		"spec_driven_auth":   auth.specDriven(),
 	})
 
-	client, err := NewClient(url, token, insecure, okLevel, koLevel)
+	client, err := newClient(clientOptions{
+		host: url, token: token, insecure: insecure, okLevel: okLevel, koLevel: koLevel,
+		version: self.version, auth: auth,
+	})
 	if err != nil {
 		resp.Diagnostics.AddError("Unable to create OpenAPI client", err.Error())
 		return
@@ -470,7 +511,12 @@ func loadLegacyCatalog(prefix, source string) (*catalog, error) {
 	if err != nil {
 		return nil, discoveryError("", err)
 	}
-	return buildLegacyCatalog(prefix, specs)
+	cat, err := buildLegacyCatalog(prefix, specs)
+	if err != nil {
+		return nil, err
+	}
+	cat.schemes[""] = spec.DiscoverSecuritySchemes(model)
+	return cat, nil
 }
 
 // loadManifestCatalog loads the service manifest and every spec it lists, in service name order.
@@ -491,9 +537,10 @@ func loadManifestCatalog(prefix, source string) (*catalog, error) {
 			return nil, discoveryError(svc.Name, err)
 		}
 		services = append(services, catalogService{
-			Name:   svc.Name,
-			Prefix: svc.Prefix,
-			Specs:  specs,
+			Name:    svc.Name,
+			Prefix:  svc.Prefix,
+			Specs:   specs,
+			Schemes: spec.DiscoverSecuritySchemes(model),
 		})
 	}
 	return buildCatalog(prefix, true, services)

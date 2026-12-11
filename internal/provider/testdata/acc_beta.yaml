@@ -1,0 +1,97 @@
+openapi: "3.0.3"
+info:
+  title: Beta API
+  version: "1"
+security:
+  - key: []
+components:
+  securitySchemes:
+    key:
+      type: http
+      scheme: bearer
+paths:
+  /api/v1/betas/:
+    get:
+      parameters:
+        - name: X-Region
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+    post:
+      parameters:
+        - name: X-Region
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+      responses:
+        "201":
+          description: Created
+  /api/v1/betas/{id}/:
+    get:
+      parameters:
+        - name: X-Region
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - id
+                  - name
+                properties:
+                  id:
+                    type: integer
+                    readOnly: true
+                  name:
+                    type: string
+    patch:
+      parameters:
+        - name: X-Region
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+      responses:
+        "200":
+          description: OK
+    delete:
+      parameters:
+        - name: X-Region
+          in: header
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Deleted

@@ -115,6 +115,7 @@ func (self *DynamicResource) Create(
 	if !clientConfigured(self.client, self.typeName, &resp.Diagnostics) {
 		return
 	}
+	ctx = withResourceAuth(ctx, self.spec.Auth)
 
 	var plan types.Object
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -212,6 +213,7 @@ func (self *DynamicResource) Read(
 	if !clientConfigured(self.client, self.typeName, &resp.Diagnostics) {
 		return
 	}
+	ctx = withResourceAuth(ctx, self.spec.Auth)
 
 	var state types.Object
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
@@ -263,6 +265,7 @@ func (self *DynamicResource) Update(
 	if !clientConfigured(self.client, self.typeName, &resp.Diagnostics) {
 		return
 	}
+	ctx = withResourceAuth(ctx, self.spec.Auth)
 
 	var plan types.Object
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -331,6 +334,7 @@ func (self *DynamicResource) Delete(
 	if !clientConfigured(self.client, self.typeName, &resp.Diagnostics) {
 		return
 	}
+	ctx = withResourceAuth(ctx, self.spec.Auth)
 
 	var state types.Object
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)

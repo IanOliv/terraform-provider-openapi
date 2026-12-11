@@ -33,7 +33,15 @@ type recordedRequest struct {
 	Authorization string
 	// Body is the decoded JSON object body; nil when the request had no JSON object body.
 	Body map[string]any
+	// Header is a copy of every request header, cookies and User-Agent included.
+	Header http.Header
+	// RawQuery is the query string as sent on the wire.
+	RawQuery string
 }
+
+// requestHook inspects a request before the mock serves it. A non-zero status makes the mock
+// answer with that status and body instead, as an API enforcing credentials does with 401.
+type requestHook func(r *http.Request) (status int, body string)
 
 // collectionKind describes how the items of a collection are identified.
 type collectionKind struct {
@@ -70,6 +78,7 @@ type crudServer struct {
 	requests    []recordedRequest
 	failStatus  int
 	failBody    string
+	hook        requestHook
 }
 
 // newCRUDServer starts a mock API serving the given collections, e.g. "vms", under /api/v1/.
@@ -120,6 +129,15 @@ func (self *crudServer) withParentField(collection, field string) *crudServer {
 	kind := self.kinds[collection]
 	kind.parentField = field
 	self.kinds[collection] = kind
+	return self
+}
+
+// withHook installs a hook that runs on every request after it is recorded. It returns the server
+// for chaining.
+func (self *crudServer) withHook(hook requestHook) *crudServer {
+	self.mu.Lock()
+	defer self.mu.Unlock()
+	self.hook = hook
 	return self
 }
 
@@ -256,8 +274,19 @@ func (self *crudServer) handle(w http.ResponseWriter, r *http.Request) {
 		RawPath:       r.URL.EscapedPath(),
 		Authorization: r.Header.Get("Authorization"),
 		Body:          recorded,
+		Header:        r.Header.Clone(),
+		RawQuery:      r.URL.RawQuery,
 	})
 	r.Body = io.NopCloser(bytes.NewReader(raw))
+
+	if self.hook != nil {
+		if status, body := self.hook(r); status != 0 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+			return
+		}
+	}
 
 	if self.token != "" && r.Header.Get("Authorization") != "Bearer "+self.token {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"detail": "invalid token"})
