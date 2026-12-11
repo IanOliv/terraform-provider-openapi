@@ -119,6 +119,19 @@ func (self *OpenAPIProvider) resolveAuth(
 			auth.headers[key] = v
 		}
 	}
+	// A configured header and an API key header of the same name would overwrite each other.
+	for _, name := range sortedKeys(auth.credentials) {
+		s := schemes[name]
+		if s.Kind != spec.SchemeAPIKey || s.In != spec.APIKeyInHeader {
+			continue
+		}
+		if _, clash := auth.headers[strings.ToLower(s.Param)]; clash {
+			diags.AddAttributeError(fwpath.Root("headers"), "Header Conflicts With a Credential",
+				fmt.Sprintf("headers sets %q, which is also the header of the configured apiKey "+
+					"scheme %q; remove the header or the credential.", s.Param, name))
+			return nil, false
+		}
+	}
 	return auth, true
 }
 

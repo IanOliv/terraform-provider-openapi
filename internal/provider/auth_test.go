@@ -162,7 +162,7 @@ func TestPrepare_Unsatisfiable(t *testing.T) {
 		"create (POST /api/v1/things/)",
 		`alternative 1 [oauth AND basic]: "oauth" has the unsupported type oauth2, no credential for "basic"`,
 		`alternative 2 [ghost]: "ghost" is not declared in components.securitySchemes`,
-		`alternative 3 [bearer AND authz]: no credential for "authz", more than one scheme uses the Authorization header`,
+		`alternative 3 [bearer AND authz]: no credential for "authz", schemes "bearer", "authz" all write the header "authorization"`,
 		"OPENAPI_SHOP_CREDENTIAL_<NAME>",
 		"No API request was made",
 	} {
@@ -688,6 +688,108 @@ func TestProviderSchema_SecretsAreSensitive(t *testing.T) {
 		a, ok := resp.Schema.Attributes[name]
 		if !ok || !a.IsSensitive() || !a.IsOptional() {
 			t.Errorf("%s must be an optional sensitive attribute", name)
+		}
+	}
+}
+
+func TestPrepare_SlotCollisionsUnsatisfiable(t *testing.T) {
+	schemes := testSchemes()
+	schemes["hkey2"] = &spec.SecurityScheme{Name: "hkey2", Kind: spec.SchemeAPIKey,
+		In: spec.APIKeyInHeader, Param: "x-api-KEY", Declared: "apiKey in header"}
+	schemes["qkey2"] = &spec.SecurityScheme{Name: "qkey2", Kind: spec.SchemeAPIKey,
+		In: spec.APIKeyInQuery, Param: "API_KEY", Declared: "apiKey in query"}
+	schemes["ckey2"] = &spec.SecurityScheme{Name: "ckey2", Kind: spec.SchemeAPIKey,
+		In: spec.APIKeyInCookie, Param: "Session", Declared: "apiKey in cookie"}
+	creds := map[string]string{}
+	for name := range schemes {
+		creds[name] = "v-" + name
+	}
+	delete(creds, "oauth")
+	creds["basic"] = "u:p"
+	a := &authSettings{schemes: schemes, credentials: creds}
+	for _, tc := range []struct {
+		alt  spec.SecurityRequirement
+		slot string
+	}{
+		{spec.SecurityRequirement{"hkey", "hkey2"}, `schemes "hkey", "hkey2" all write the header "x-api-key"`},
+		{spec.SecurityRequirement{"qkey", "qkey2"}, `the query parameter "api_key"`},
+		{spec.SecurityRequirement{"ckey", "ckey2"}, `the cookie "session"`},
+		{spec.SecurityRequirement{"basic", "bearer"}, `the header "authorization"`},
+	} {
+		// Repeated runs give the same answer: no map-order dependence.
+		for range 20 {
+			_, err := a.prepare(opCreate, op(tc.alt))
+			if err == nil || !strings.Contains(err.Error(), tc.slot) {
+				t.Fatalf("%v: err = %v, want %q", tc.alt, err, tc.slot)
+			}
+		}
+		got, err := a.prepare(opCreate, op(tc.alt, spec.SecurityRequirement{"hkey"}))
+		if err != nil || got.headers["X-API-Key"] != "v-hkey" || len(got.query) != 0 || got.basic != nil {
+			t.Errorf("%v: fallback = %+v, %v", tc.alt, got, err)
+		}
+	}
+}
+
+func TestConfigure_HeaderClashesWithAPIKeyCredential(t *testing.T) {
+	path := writeSpec(t, `openapi: "3.0.3"
+info: {title: t, version: "1"}
+components:
+  securitySchemes:
+    key: {type: apiKey, in: header, name: X-Api-Key}
+paths:
+  /things/:
+    post:
+      parameters:
+        - {name: x-api-key, in: header, schema: {type: string}}
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, properties: {name: {type: string}}}
+      responses: {"201": {description: ok}}
+  /things/{id}/:
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: {type: object, properties: {id: {type: integer, readOnly: true}, name: {type: string}}}
+`)
+	env := map[string]string{"OPENAPI_SPEC": path, "OPENAPI_URL": "http://x.invalid"}
+	resp := configureProvider(t, newTestProvider(t, env), map[string]tftypes.Value{
+		"credentials": strMap(map[string]string{"key": "clash-key"}),
+		"headers":     strMap(map[string]string{"X-API-KEY": "clash-header"}),
+	})
+	text := diagText(resp.Diagnostics)
+	if !strings.Contains(text, "Header Conflicts With a Credential") || !strings.Contains(text, `"key"`) {
+		t.Errorf("diagnostics = %s", text)
+	}
+	assertNoSecrets(t, text, "clash-key", "clash-header")
+	// Either one alone is accepted.
+	bindingOf(t, configureProvider(t, newTestProvider(t, env), map[string]tftypes.Value{
+		"headers": strMap(map[string]string{"X-API-KEY": "h"})}))
+}
+
+func TestAuthSettings_SecretForms(t *testing.T) {
+	secret := `a"b\c/d e&<f>`
+	a := &authSettings{token: secret}
+	got := a.secrets()
+	for _, want := range []string{secret, `a%22b%5Cc%2Fd+e%26%3Cf%3E`, `a%22b%5Cc%2Fd%20e&%3Cf%3E`,
+		`a\"b\\c/d e&<f>`, `a\"b\\c/d e&<f>`} {
+		found := false
+		for _, s := range got {
+			found = found || s == want
+		}
+		if !found {
+			t.Errorf("secrets %q lack %q", got, want)
+		}
+	}
+	// A JSON error body echoing the secret is scrubbed in every form.
+	body := []byte(`{"detail":"` + `a\"b\\c/d e&<f>` + `","q":"a%22b%5Cc%2Fd+e%26%3Cf%3E"}`)
+	text := errorBody(body, got...)
+	logged := string(redactJSON(body, got...))
+	for _, out := range []string{text, logged} {
+		if strings.Contains(out, `b\\c`) || strings.Contains(out, "%5Cc") || strings.Contains(out, `b\c`) {
+			t.Errorf("secret survived: %s", out)
 		}
 	}
 }

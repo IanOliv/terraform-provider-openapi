@@ -1,9 +1,11 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -64,9 +66,11 @@ func (self *authSettings) secrets() []string {
 	}
 	set := map[string]bool{}
 	add := func(v string) {
-		if v != "" {
-			set[v] = true
-			set[url.QueryEscape(v)] = true
+		if v == "" {
+			return
+		}
+		for _, form := range secretForms(v) {
+			set[form] = true
 		}
 	}
 	add(self.token)
@@ -93,6 +97,24 @@ func (self *authSettings) secrets() []string {
 		return out[i] < out[j]
 	})
 	return out
+}
+
+// secretForms returns a secret as it may appear in text: literally, query-escaped,
+// path-escaped, and JSON-escaped with and without HTML escaping (for secrets containing quotes,
+// backslashes or control characters).
+func secretForms(v string) []string {
+	forms := []string{v, url.QueryEscape(v), url.PathEscape(v)}
+	if b, err := json.Marshal(v); err == nil {
+		forms = append(forms, string(b[1:len(b)-1]))
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(v) == nil {
+		text := strings.TrimSpace(buf.String())
+		forms = append(forms, text[1:len(text)-1])
+	}
+	return forms
 }
 
 // queryRedaction returns a pattern matching the value of every query parameter that carries an
@@ -238,7 +260,8 @@ func (self *authSettings) credential(s *spec.SecurityScheme) (string, bool) {
 // can.
 func (self *authSettings) unsatisfied(alt spec.SecurityRequirement) []string {
 	var missing []string
-	authorization := 0
+	writers := map[string][]string{}
+	var slots []string
 	for _, name := range alt {
 		s := self.schemes[name]
 		switch {
@@ -252,15 +275,42 @@ func (self *authSettings) unsatisfied(alt spec.SecurityRequirement) []string {
 		if _, ok := self.credential(s); !ok {
 			missing = append(missing, fmt.Sprintf("no credential for %q", name))
 		}
-		if s.Kind != spec.SchemeAPIKey ||
-			(s.In == spec.APIKeyInHeader && strings.EqualFold(s.Param, "Authorization")) {
-			authorization++
+		slot := requestSlot(s)
+		if _, seen := writers[slot]; !seen {
+			slots = append(slots, slot)
+		}
+		writers[slot] = append(writers[slot], name)
+	}
+	for _, slot := range slots {
+		if names := writers[slot]; len(names) > 1 {
+			missing = append(missing, fmt.Sprintf("schemes %s all write the %s",
+				quotedList(names), slot))
 		}
 	}
-	if authorization > 1 {
-		missing = append(missing, "more than one scheme uses the Authorization header")
-	}
 	return missing
+}
+
+// requestSlot names the part of a request a supported scheme writes, case-insensitively, e.g.
+// `header "authorization"`. Two schemes of one alternative writing the same slot would overwrite
+// each other, so such an alternative cannot be satisfied.
+func requestSlot(s *spec.SecurityScheme) string {
+	if s.Kind != spec.SchemeAPIKey {
+		return `header "authorization"`
+	}
+	kind := s.In
+	if kind == spec.APIKeyInQuery {
+		kind = "query parameter"
+	}
+	return fmt.Sprintf("%s %q", kind, strings.ToLower(s.Param))
+}
+
+// quotedList renders names as "a", "b".
+func quotedList(names []string) string {
+	q := make([]string, 0, len(names))
+	for _, n := range names {
+		q = append(q, fmt.Sprintf("%q", n))
+	}
+	return strings.Join(q, ", ")
 }
 
 // applyAlternative adds every scheme of a satisfiable alternative to a request.
