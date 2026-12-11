@@ -50,7 +50,8 @@ func (self *DynamicDataSource) Schema(
 	resp.Schema = buildDataSourceSchema(self.spec.Fields)
 }
 
-// Configure receives the shared Client from the provider.
+// Configure receives the service binding from the provider. It stores the client only when the
+// provider configuration is bound to the service that owns this data source.
 func (self *DynamicDataSource) Configure(
 	ctx context.Context,
 	req datasource.ConfigureRequest,
@@ -59,16 +60,23 @@ func (self *DynamicDataSource) Configure(
 	if req.ProviderData == nil {
 		return
 	}
-	client, ok := req.ProviderData.(*Client)
+	binding, ok := req.ProviderData.(*serviceBinding)
 	if !ok {
 		resp.Diagnostics.AddError(
 			"Unexpected Data Source Configure Type",
 			fmt.Sprintf(
-				"Expected *Client, got: %T. Please report this issue to the provider developers.",
+				"Expected *serviceBinding, got: %T. "+
+					"Please report this issue to the provider developers.",
 				req.ProviderData))
 		return
 	}
-	self.client = client
+	if binding.Service != self.service {
+		resp.Diagnostics.AddError(
+			"Data Source Bound to Another Service",
+			serviceMismatchDetail("Data source", self.typeName, self.service, binding.Service))
+		return
+	}
+	self.client = binding.Client
 }
 
 // Read GETs the collection endpoint and saves the items into Terraform state.
@@ -77,6 +85,10 @@ func (self *DynamicDataSource) Read(
 	_ datasource.ReadRequest,
 	resp *datasource.ReadResponse,
 ) {
+	if !clientConfigured(self.client, self.typeName, &resp.Diagnostics) {
+		return
+	}
+
 	if self.spec.ListPath == "" {
 		resp.Diagnostics.AddError(
 			"No Collection Endpoint",

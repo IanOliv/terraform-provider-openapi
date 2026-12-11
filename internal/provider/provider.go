@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	fwpath "github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	pfschema "github.com/hashicorp/terraform-plugin-framework/provider/schema"
@@ -41,6 +43,7 @@ type OpenAPIProviderModel struct {
 	OKLevel     types.String `tfsdk:"ok_api_calls_log_level"`
 	KOLevel     types.String `tfsdk:"ko_api_calls_log_level"`
 	UntypedMode types.String `tfsdk:"untyped_mode"`
+	Service     types.String `tfsdk:"service"`
 }
 
 // Metadata sets the provider type name.
@@ -61,22 +64,26 @@ func (self *OpenAPIProvider) Schema(
 ) {
 	resp.Schema = pfschema.Schema{
 		MarkdownDescription: "Dynamic Terraform provider driven by an OpenAPI 3 specification. " +
-			"Point `OPENAPI_SPEC` at the spec file or URL before running Terraform.",
+			"Point `OPENAPI_SPEC` at the spec file or URL, or `OPENAPI_MANIFEST` at a service " +
+			"manifest, before running Terraform.",
 		Attributes: map[string]pfschema.Attribute{
 			"url": pfschema.StringAttribute{
 				MarkdownDescription: "Base URL of the API (e.g. `https://api.example.com/v1`). " +
-					"May also be provided via OPENAPI_URL environment variable.",
+					"May also be provided via OPENAPI_URL environment variable, or " +
+					"OPENAPI_<SERVICE>_URL in manifest mode.",
 				Optional: true,
 			},
 			"token": pfschema.StringAttribute{
 				MarkdownDescription: "Bearer token for API authentication. " +
-					"May also be provided via OPENAPI_TOKEN environment variable.",
+					"May also be provided via OPENAPI_TOKEN environment variable, or " +
+					"OPENAPI_<SERVICE>_TOKEN in manifest mode.",
 				Optional:  true,
 				Sensitive: true,
 			},
 			"insecure": pfschema.BoolAttribute{
 				MarkdownDescription: "Skip TLS certificate verification. " +
-					"May also be provided via OPENAPI_INSECURE environment variable.",
+					"May also be provided via OPENAPI_INSECURE environment variable, or " +
+					"OPENAPI_<SERVICE>_INSECURE in manifest mode.",
 				Optional: true,
 			},
 			"ok_api_calls_log_level": pfschema.StringAttribute{
@@ -97,6 +104,13 @@ func (self *OpenAPIProvider) Schema(
 					"May also be provided via the OPENAPI_UNTYPED_MODE environment variable.",
 				Optional: true,
 			},
+			"service": pfschema.StringAttribute{
+				MarkdownDescription: "Service of the OPENAPI_MANIFEST this provider configuration " +
+					"is bound to. Required when the manifest declares several services; " +
+					"must not be set in single-spec OPENAPI_SPEC mode. Resources of another " +
+					"service are rejected before any API request.",
+				Optional: true,
+			},
 			"prefix": pfschema.StringAttribute{
 				MarkdownDescription: "Prefix for all resource type names (default `openapi`). " +
 					"For example, prefix `openapi` produces `openapi_vlans`.\n\n" +
@@ -113,7 +127,15 @@ func (self *OpenAPIProvider) Schema(
 	}
 }
 
-// Configure reads the provider HCL config and env. variables, then creates the shared Client.
+// serviceBinding is the provider data handed to every resource and data source: the service this
+// provider configuration is bound to (empty in legacy mode) and the client built for it.
+type serviceBinding struct {
+	Service string
+	Client  *Client
+}
+
+// Configure reads the provider HCL config and env. variables, resolves the bound service, then
+// creates the Client of this provider configuration.
 func (self *OpenAPIProvider) Configure(
 	ctx context.Context,
 	req provider.ConfigureRequest,
@@ -151,16 +173,20 @@ func (self *OpenAPIProvider) Configure(
 		}
 	}
 
-	if self.catalog.manifestMode {
-		// Service binding lands in the next change; fail closed instead of reading the global
-		// OPENAPI_URL and OPENAPI_TOKEN variables in manifest mode.
-		resp.Diagnostics.AddError(
-			"Manifest Mode Not Configurable",
-			"OPENAPI_MANIFEST mode cannot be configured by this build of the provider.")
+	service, ok := self.resolveService(config.Service, &resp.Diagnostics)
+	if !ok {
 		return
 	}
 
-	url := self.getenv("OPENAPI_URL")
+	// Legacy mode reads OPENAPI_URL, OPENAPI_TOKEN and OPENAPI_INSECURE. Manifest mode reads only
+	// the variables of the bound service, so one service's credential never reaches another.
+	envPrefix := "OPENAPI_"
+	if service != "" {
+		envPrefix = "OPENAPI_" + strings.ToUpper(service) + "_"
+	}
+	urlVar, tokenVar, insecureVar := envPrefix+"URL", envPrefix+"TOKEN", envPrefix+"INSECURE"
+
+	url := self.getenv(urlVar)
 	if !config.URL.IsNull() && !config.URL.IsUnknown() {
 		url = config.URL.ValueString()
 	}
@@ -168,16 +194,16 @@ func (self *OpenAPIProvider) Configure(
 		resp.Diagnostics.AddAttributeError(
 			fwpath.Root("url"),
 			"Missing OpenAPI API URL",
-			"Set the url in the provider configuration or use a non empty OPENAPI_URL.")
+			"Set the url in the provider configuration or use a non empty "+urlVar+".")
 		return
 	}
 
-	token := self.getenv("OPENAPI_TOKEN")
+	token := self.getenv(tokenVar)
 	if !config.Token.IsNull() && !config.Token.IsUnknown() {
 		token = config.Token.ValueString()
 	}
 
-	insecure := self.getenv("OPENAPI_INSECURE") == "true"
+	insecure := self.getenv(insecureVar) == "true"
 	if !config.Insecure.IsNull() && !config.Insecure.IsUnknown() {
 		insecure = config.Insecure.ValueBool()
 	}
@@ -192,7 +218,11 @@ func (self *OpenAPIProvider) Configure(
 		koLevel = config.KOLevel.ValueString()
 	}
 
-	tflog.Debug(ctx, "Creating OpenAPI client", map[string]any{"url": url, "insecure": insecure})
+	tflog.Debug(ctx, "Creating OpenAPI client", map[string]any{
+		"url":      spec.RedactURL(url),
+		"insecure": insecure,
+		"service":  service,
+	})
 
 	client, err := NewClient(url, token, insecure, okLevel, koLevel)
 	if err != nil {
@@ -201,8 +231,58 @@ func (self *OpenAPIProvider) Configure(
 	}
 
 	tflog.Debug(ctx, "Configured OpenAPI client")
-	resp.ResourceData = client
-	resp.DataSourceData = client
+	binding := &serviceBinding{Service: service, Client: client}
+	resp.ResourceData = binding
+	resp.DataSourceData = binding
+}
+
+// resolveService returns the service this provider configuration is bound to. In legacy mode it
+// is always empty and setting the attribute is an error. In manifest mode the attribute must name
+// a declared service, and may be omitted only when the manifest declares exactly one service.
+func (self *OpenAPIProvider) resolveService(attr types.String, diags *diag.Diagnostics) (string, bool) {
+	if !self.catalog.manifestMode {
+		if !attr.IsNull() {
+			diags.AddAttributeError(
+				fwpath.Root("service"),
+				"Service Not Supported Without a Manifest",
+				"The service attribute is only valid when OPENAPI_MANIFEST is set. "+
+					"In single-spec mode (OPENAPI_SPEC) remove service from the provider "+
+					"configuration.")
+			return "", false
+		}
+		return "", true
+	}
+
+	known := strings.Join(self.catalog.services, ", ")
+	if attr.IsUnknown() {
+		diags.AddAttributeError(
+			fwpath.Root("service"),
+			"Unknown Service Value",
+			"The service attribute must be known when the provider is configured. "+
+				"Set it to a literal service name; known services: "+known+".")
+		return "", false
+	}
+	if attr.IsNull() {
+		if len(self.catalog.services) == 1 {
+			return self.catalog.services[0], true
+		}
+		diags.AddAttributeError(
+			fwpath.Root("service"),
+			"Missing Service",
+			"OPENAPI_MANIFEST declares several services, so every provider configuration must "+
+				"set service to one of: "+known+". Use one provider alias per service.")
+		return "", false
+	}
+	name := attr.ValueString()
+	if !slices.Contains(self.catalog.services, name) {
+		diags.AddAttributeError(
+			fwpath.Root("service"),
+			"Unknown Service",
+			fmt.Sprintf("Service %q is not declared in OPENAPI_MANIFEST. Known services: %s.",
+				name, known))
+		return "", false
+	}
+	return name, true
 }
 
 // Resources returns one resource factory per catalog entry, in catalog order.
@@ -393,7 +473,9 @@ func validateCatalog(cat *catalog, untypedMode UntypedFieldMode) error {
 	return nil
 }
 
-// envOr returns the value of the environment variable key, or fallback if unset or empty.
+// envOr returns the value of the process environment variable key, or fallback if unset or
+// empty. Provider code reads the environment through the injected lookup function instead; envOr
+// remains for the acceptance test harness.
 func envOr(key, fallback string) string {
 	return lookupOr(os.Getenv, key, fallback)
 }

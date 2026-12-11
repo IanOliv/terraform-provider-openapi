@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-resty/resty/v2"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
@@ -208,7 +210,7 @@ func (self *Client) handle(
 		return err
 	}
 	if !codeIn(resp.StatusCode(), expected) {
-		err = fmt.Errorf("HTTP %d: %s", resp.StatusCode(), resp.String())
+		err = fmt.Errorf("HTTP %d: %s", resp.StatusCode(), errorBody(resp.Body()))
 	}
 	level := self.okLevel
 	if err != nil {
@@ -216,6 +218,35 @@ func (self *Client) handle(
 	}
 	self.logCall(ctx, level, resp, err)
 	return err
+}
+
+// maxErrorBodyBytes caps the response body text placed in an error, and therefore in a
+// Terraform diagnostic.
+const maxErrorBodyBytes = 4096
+
+// errorBody returns the response body for an error message: sensitive JSON keys are redacted with
+// the same key-based rules as the logs (redactSensitiveKeys), JSON is compacted, and the text is
+// truncated to maxErrorBodyBytes.
+func errorBody(body []byte) string {
+	text := string(body)
+	var data any
+	if json.Unmarshal(body, &data) == nil {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if enc.Encode(redactSensitiveKeys(data)) == nil {
+			text = buf.String()
+		}
+	}
+	text = strings.TrimSpace(text)
+	if len(text) <= maxErrorBodyBytes {
+		return text
+	}
+	cut := maxErrorBodyBytes
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut] + " ... (truncated)"
 }
 
 // logCall emits a structured log entry for an API call at the given level.

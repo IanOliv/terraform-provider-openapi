@@ -49,7 +49,9 @@ func (self *DynamicResource) Schema(
 	resp.Schema = self.tfSchema
 }
 
-// Configure receives the shared Client from the provider and stores it for CRUD use.
+// Configure receives the service binding from the provider. It stores the client only when the
+// provider configuration is bound to the service that owns this resource; otherwise it returns an
+// error diagnostic and leaves the client unset, so no API request can be made.
 func (self *DynamicResource) Configure(
 	ctx context.Context,
 	req resource.ConfigureRequest,
@@ -58,16 +60,49 @@ func (self *DynamicResource) Configure(
 	if req.ProviderData == nil {
 		return
 	}
-	client, ok := req.ProviderData.(*Client)
+	binding, ok := req.ProviderData.(*serviceBinding)
 	if !ok {
 		resp.Diagnostics.AddError(
 			"Unexpected Resource Configure Type",
 			fmt.Sprintf(
-				"Expected *Client, got: %T. Please report this issue to the provider developers.",
+				"Expected *serviceBinding, got: %T. "+
+					"Please report this issue to the provider developers.",
 				req.ProviderData))
 		return
 	}
-	self.client = client
+	if binding.Service != self.service {
+		resp.Diagnostics.AddError(
+			"Resource Bound to Another Service",
+			serviceMismatchDetail("Resource", self.typeName, self.service, binding.Service))
+		return
+	}
+	self.client = binding.Client
+}
+
+// serviceMismatchDetail explains a resource or data source used through a provider configuration
+// bound to another service. It names services only, never URLs or credentials.
+func serviceMismatchDetail(kind, typeName, owner, bound string) string {
+	return fmt.Sprintf(
+		"%s type %q belongs to service %q, but its provider configuration is bound to "+
+			"service %q. Set `provider = openapi.<alias>` on it, where the alias is a provider "+
+			"configuration with service = %q. No API request was made.",
+		kind, typeName, owner, bound, owner)
+}
+
+// clientConfigured reports whether a client was stored by Configure, adding an error diagnostic
+// when it was not. CRUD and read methods call it first so a missing client never panics and
+// never sends a request.
+func clientConfigured(client *Client, typeName string, diags *diag.Diagnostics) bool {
+	if client != nil {
+		return true
+	}
+	diags.AddError(
+		"Unconfigured API Client",
+		fmt.Sprintf(
+			"%s has no API client: its provider configuration was not configured or is bound "+
+				"to another service. Fix the earlier diagnostics; no API request was made.",
+			typeName))
+	return false
 }
 
 // Create POSTs the plan to the collection endpoint and stores the API response as state.
@@ -76,6 +111,10 @@ func (self *DynamicResource) Create(
 	req resource.CreateRequest,
 	resp *resource.CreateResponse,
 ) {
+	if !clientConfigured(self.client, self.typeName, &resp.Diagnostics) {
+		return
+	}
+
 	var plan types.Object
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
@@ -117,6 +156,10 @@ func (self *DynamicResource) Read(
 	req resource.ReadRequest,
 	resp *resource.ReadResponse,
 ) {
+	if !clientConfigured(self.client, self.typeName, &resp.Diagnostics) {
+		return
+	}
+
 	var state types.Object
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
@@ -159,6 +202,10 @@ func (self *DynamicResource) Update(
 	req resource.UpdateRequest,
 	resp *resource.UpdateResponse,
 ) {
+	if !clientConfigured(self.client, self.typeName, &resp.Diagnostics) {
+		return
+	}
+
 	var plan types.Object
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
@@ -218,6 +265,10 @@ func (self *DynamicResource) Delete(
 	req resource.DeleteRequest,
 	resp *resource.DeleteResponse,
 ) {
+	if !clientConfigured(self.client, self.typeName, &resp.Diagnostics) {
+		return
+	}
+
 	var state types.Object
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
