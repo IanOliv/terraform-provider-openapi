@@ -127,7 +127,14 @@ func (self *DynamicResource) Create(
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	body := attrMapToJSON(plan.Attributes(), self.spec.Fields)
+	listPath, err := self.collectionPath(plan)
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid Path Parameter",
+			fmt.Sprintf("Unable to create %s: %s. No API request was made.", self.spec.SingularName, err))
+		return
+	}
+
+	body := self.requestBody(plan)
 	for _, f := range self.spec.Fields {
 		if !f.IsID {
 			continue
@@ -141,7 +148,7 @@ func (self *DynamicResource) Create(
 		break
 	}
 
-	raw, err := self.client.Create(ctx, self.spec.ListPath, body)
+	raw, err := self.client.Create(ctx, listPath, body)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Unable to create "+self.spec.SingularName,
@@ -152,7 +159,7 @@ func (self *DynamicResource) Create(
 	tflog.Debug(ctx, fmt.Sprintf("Created %s successfully", self.spec.SingularName),
 		map[string]any{"id": raw[self.identityOASName()]})
 
-	state, diags := self.buildStateWithTimeouts(raw, timeoutsBlock)
+	state, diags := self.buildStateWithTimeouts(raw, timeoutsBlock, plan)
 	resp.Diagnostics.Append(diags...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 }
@@ -186,7 +193,12 @@ func (self *DynamicResource) Read(
 		return
 	}
 
-	raw, found, err := self.client.Read(ctx, self.spec.ResolvedItemPath(id), timeout)
+	itemPath, ok := self.itemPath(state, "read", &resp.Diagnostics)
+	if !ok {
+		return
+	}
+
+	raw, found, err := self.client.Read(ctx, itemPath, timeout)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Unable to read "+self.spec.SingularName,
@@ -198,7 +210,7 @@ func (self *DynamicResource) Read(
 		return
 	}
 
-	newState, diags := self.buildStateWithTimeouts(raw, timeoutsBlock)
+	newState, diags := self.buildStateWithTimeouts(raw, timeoutsBlock, state)
 	resp.Diagnostics.Append(diags...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, newState)...)
 }
@@ -238,7 +250,12 @@ func (self *DynamicResource) Update(
 		return
 	}
 
-	body := attrMapToJSON(plan.Attributes(), self.spec.Fields)
+	itemPath, ok := self.itemPath(state, "update", &resp.Diagnostics)
+	if !ok {
+		return
+	}
+
+	body := self.requestBody(plan)
 	for _, f := range self.spec.Fields {
 		if f.IsID {
 			delete(body, f.OASName) // never send the ID in an update body
@@ -251,7 +268,7 @@ func (self *DynamicResource) Update(
 		method = "PATCH"
 	}
 
-	raw, err := self.client.Update(ctx, self.spec.ResolvedItemPath(id), method, body)
+	raw, err := self.client.Update(ctx, itemPath, method, body)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Unable to update "+self.spec.SingularName,
@@ -261,7 +278,7 @@ func (self *DynamicResource) Update(
 
 	tflog.Debug(ctx, fmt.Sprintf("Updated %s %s successfully", self.spec.SingularName, id))
 
-	newState, diags := self.buildStateWithTimeouts(raw, timeoutsBlock)
+	newState, diags := self.buildStateWithTimeouts(raw, timeoutsBlock, plan)
 	resp.Diagnostics.Append(diags...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, newState)...)
 }
@@ -296,15 +313,22 @@ func (self *DynamicResource) Delete(
 		return
 	}
 
-	if err := self.client.Delete(ctx, self.spec.ResolvedItemPath(id), readTimeout); err != nil {
+	itemPath, ok := self.itemPath(state, "delete", &resp.Diagnostics)
+	if !ok {
+		return
+	}
+
+	if err := self.client.Delete(ctx, itemPath, readTimeout); err != nil {
 		resp.Diagnostics.AddError(
 			"Unable to delete "+self.spec.SingularName,
 			fmt.Sprintf("Unable to delete %s %s, got error: %s", self.spec.SingularName, id, err))
 	}
 }
 
-// ImportState passes the import ID directly to the ID field, then Read fetches the rest. It
-// refuses to import through a provider configuration that supplied no client.
+// ImportState writes the import ID to the identity attribute, then Read fetches the rest. A
+// nested resource, or one with a braces x-primary-key, parses the ID into its parent and identity
+// attributes first; a malformed ID is an error and no request is made. It refuses to import
+// through a provider configuration that supplied no client.
 func (self *DynamicResource) ImportState(
 	ctx context.Context,
 	req resource.ImportStateRequest,
@@ -313,7 +337,79 @@ func (self *DynamicResource) ImportState(
 	if !clientConfigured(self.client, self.typeName, &resp.Diagnostics) {
 		return
 	}
-	resource.ImportStatePassthroughID(ctx, path.Root(self.spec.IDField), req, resp)
+	if self.spec.ImportID == nil {
+		resource.ImportStatePassthroughID(ctx, path.Root(self.spec.IDField), req, resp)
+		return
+	}
+	values, err := parseImportID(req.ID, self.spec.ImportID)
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid Import ID",
+			fmt.Sprintf("Unable to import %s: %s. No API request was made.", self.typeName, err))
+		return
+	}
+	for _, part := range self.spec.ImportID {
+		value, err := importValue(self.field(part.Attr), values[part.Attr])
+		if err != nil {
+			resp.Diagnostics.AddError("Invalid Import ID",
+				fmt.Sprintf("Unable to import %s: %s. No API request was made.", self.typeName, err))
+			return
+		}
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(part.Attr), value)...)
+	}
+}
+
+// field returns the field spec of a top-level attribute, or nil.
+func (self *DynamicResource) field(name string) *spec.FieldSpec {
+	for _, f := range self.spec.Fields {
+		if f.Name == name {
+			return f
+		}
+	}
+	return nil
+}
+
+// pathValues collects the path parameter values held by a plan or state object: the parent
+// attributes and, when withIdentity is set, the identity attribute.
+func (self *DynamicResource) pathValues(obj types.Object, withIdentity bool) map[string]string {
+	attrs := obj.Attributes()
+	values := make(map[string]string, len(self.spec.ParentParams)+1)
+	for _, p := range self.spec.ParentParams {
+		values[p.Param] = pathValue(attrs[p.Attr])
+	}
+	if withIdentity && self.spec.IDPathParam != "" {
+		values[self.spec.IDPathParam] = extractID(obj, self.spec.IDField)
+	}
+	return values
+}
+
+// collectionPath resolves the collection path of the resource from the parent attributes of a
+// plan.
+func (self *DynamicResource) collectionPath(plan types.Object) (string, error) {
+	return spec.ResolvePath(self.spec.ListPath, self.pathValues(plan, false))
+}
+
+// itemPath resolves the item path of the resource from a state object, adding an error
+// diagnostic naming the operation when a value cannot be placed in the path.
+func (self *DynamicResource) itemPath(state types.Object, op string, diags *diag.Diagnostics) (string, bool) {
+	p, err := spec.ResolvePath(self.spec.ItemPath, self.pathValues(state, true))
+	if err != nil {
+		diags.AddError("Invalid Path Parameter",
+			fmt.Sprintf("Unable to %s %s: %s. No API request was made.", op, self.spec.SingularName, err))
+		return "", false
+	}
+	return p, true
+}
+
+// requestBody converts a plan to a request body. Synthetic parent attributes are never sent, and
+// neither are read-only properties that supply a parent path parameter.
+func (self *DynamicResource) requestBody(plan types.Object) map[string]any {
+	body := attrMapToJSON(plan.Attributes(), self.spec.Fields)
+	for _, f := range self.spec.Fields {
+		if f.PathParam != "" && !f.Synthetic && !f.Writable {
+			delete(body, f.OASName)
+		}
+	}
+	return body
 }
 
 // identityOASName returns the OAS property name of the identity, or IDField when no property is
@@ -347,6 +443,7 @@ func identityToAPI(body map[string]any, f *spec.FieldSpec) error {
 func (self *DynamicResource) buildStateWithTimeouts(
 	raw map[string]any,
 	timeoutsBlock types.Object,
+	prior types.Object,
 ) (types.Object, diag.Diagnostics) {
 	resState, diags := jsonToObject(raw, self.spec.Fields, self.attrTypes)
 	if diags.HasError() {
@@ -364,6 +461,16 @@ func (self *DynamicResource) buildStateWithTimeouts(
 		allAttrs[k] = v
 	}
 	allAttrs["timeouts"] = timeoutsBlock
+	// Synthetic parent attributes are not in API responses: keep the plan or state value.
+	priorAttrs := prior.Attributes()
+	for _, f := range self.spec.Fields {
+		if !f.Synthetic {
+			continue
+		}
+		if v, ok := priorAttrs[f.Name]; ok {
+			allAttrs[f.Name] = v
+		}
+	}
 
 	return types.ObjectValue(allAttrTypes, allAttrs)
 }

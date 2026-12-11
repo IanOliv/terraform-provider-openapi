@@ -6,6 +6,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/republique-et-canton-de-geneve/terraform-provider-openapi/internal/spec"
 )
@@ -47,6 +48,10 @@ func (self *DynamicDataSource) Schema(
 	_ datasource.SchemaRequest,
 	resp *datasource.SchemaResponse,
 ) {
+	if len(self.spec.ParentParams) > 0 {
+		resp.Schema = buildNestedDataSourceSchema(self.spec)
+		return
+	}
 	resp.Schema = buildDataSourceSchema(self.spec.Fields)
 }
 
@@ -79,10 +84,11 @@ func (self *DynamicDataSource) Configure(
 	self.client = binding.Client
 }
 
-// Read GETs the collection endpoint and saves the items into Terraform state.
+// Read GETs the collection endpoint and saves the items into Terraform state. A nested data
+// source reads its parent arguments from the configuration to build the collection path.
 func (self *DynamicDataSource) Read(
 	ctx context.Context,
-	_ datasource.ReadRequest,
+	req datasource.ReadRequest,
 	resp *datasource.ReadResponse,
 ) {
 	if !clientConfigured(self.client, self.typeName, &resp.Diagnostics) {
@@ -98,11 +104,29 @@ func (self *DynamicDataSource) Read(
 		return
 	}
 
+	parents := make(map[string]types.String, len(self.spec.ParentParams))
+	values := make(map[string]string, len(self.spec.ParentParams))
+	for _, p := range self.spec.ParentParams {
+		var v types.String
+		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root(p.Attr), &v)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		parents[p.Attr] = v
+		values[p.Param] = pathValue(v)
+	}
+	listPath, err := spec.ResolvePath(self.spec.ListPath, values)
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid Path Parameter",
+			fmt.Sprintf("Unable to list %s: %s. No API request was made.", self.spec.PluralName, err))
+		return
+	}
+
 	readTimeout := resolveTimeout(nullTimeoutsBlock, "read", self.spec.Timeouts.List)
 	ctx, cancel := context.WithTimeout(ctx, readTimeout)
 	defer cancel()
 
-	raw, err := self.client.List(ctx, self.spec.ListPath, readTimeout)
+	raw, err := self.client.List(ctx, listPath, readTimeout)
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Unable to list "+self.spec.PluralName,
@@ -112,8 +136,9 @@ func (self *DynamicDataSource) Read(
 
 	itemsType := types.ObjectType{AttrTypes: self.attrTypes}
 	elems := make([]attr.Value, 0, len(raw))
+	fields := apiFields(self.spec.Fields)
 	for _, item := range raw {
-		obj, diags := jsonToObject(item, self.spec.Fields, self.attrTypes)
+		obj, diags := jsonToObject(item, fields, self.attrTypes)
 		resp.Diagnostics.Append(diags...)
 		if resp.Diagnostics.HasError() {
 			return
@@ -124,6 +149,14 @@ func (self *DynamicDataSource) Read(
 	list, diags := types.ListValue(itemsType, elems)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if len(self.spec.ParentParams) > 0 {
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("items"), list)...)
+		for _, p := range self.spec.ParentParams {
+			resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root(p.Attr), parents[p.Attr])...)
+		}
 		return
 	}
 

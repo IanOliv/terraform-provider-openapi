@@ -1,6 +1,8 @@
 package provider
 
 import (
+	"fmt"
+
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	dsschema "github.com/hashicorp/terraform-plugin-framework/datasource/schema"
@@ -10,9 +12,10 @@ import (
 
 // buildDataSourceSchema returns a data source schema with a single computed
 // "items" list attribute whose element type mirrors the resource item schema.
+// Synthetic parent attributes are not item attributes.
 func buildDataSourceSchema(fields []*spec.FieldSpec) dsschema.Schema {
 	itemAttrs := make(map[string]dsschema.Attribute, len(fields))
-	for _, f := range fields {
+	for _, f := range apiFields(fields) {
 		itemAttrs[f.Name] = fieldToDataSourceAttr(f)
 	}
 	return dsschema.Schema{
@@ -25,11 +28,24 @@ func buildDataSourceSchema(fields []*spec.FieldSpec) dsschema.Schema {
 	}
 }
 
+// buildNestedDataSourceSchema is buildDataSourceSchema plus one required string argument per
+// parent path parameter of a nested resource, named like the resource attribute.
+func buildNestedDataSourceSchema(rs *spec.ResourceSpec) dsschema.Schema {
+	s := buildDataSourceSchema(rs.Fields)
+	for _, p := range rs.ParentParams {
+		s.Attributes[p.Attr] = dsschema.StringAttribute{
+			MarkdownDescription: fmt.Sprintf("Value of the parent path parameter {%s}.", p.Param),
+			Required:            true,
+		}
+	}
+	return s
+}
+
 // buildDataSourceAttrTypes builds the attrTypes map for a data source using
 // fieldToDataSourceAttrType so that ID fields keep their natural API type.
 func buildDataSourceAttrTypes(fields []*spec.FieldSpec) map[string]attr.Type {
 	m := make(map[string]attr.Type, len(fields))
-	for _, f := range fields {
+	for _, f := range apiFields(fields) {
 		m[f.Name] = fieldToDataSourceAttrType(f)
 	}
 	return m

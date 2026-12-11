@@ -1,0 +1,246 @@
+openapi: "3.0.3"
+info:
+  title: API with nested resources
+  version: "1"
+paths:
+  /api/v1/projects/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Project"
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectWrite"
+      responses:
+        "201":
+          description: Created
+  /api/v1/projects/{id}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+    patch:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectWrite"
+      responses:
+        "200":
+          description: OK
+    delete:
+      responses:
+        "204":
+          description: Deleted
+  # One level; composite import ID; project is a synthetic attribute.
+  /api/v1/projects/{project}/variables/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Variable"
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VariableWrite"
+      responses:
+        "201":
+          description: Created
+  /api/v1/projects/{project}/variables/{key}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Variable"
+    patch:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VariableWrite"
+      responses:
+        "200":
+          description: OK
+    delete:
+      responses:
+        "204":
+          description: Deleted
+  # One level; default import ID; project is a read-only property of the item schema.
+  /api/v1/projects/{project}/environments/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Environment"
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EnvironmentWrite"
+      responses:
+        "201":
+          description: Created
+  /api/v1/projects/{project}/environments/{environment}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Environment"
+    patch:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EnvironmentWrite"
+      responses:
+        "200":
+          description: OK
+    delete:
+      responses:
+        "204":
+          description: Deleted
+  # Two levels; default import ID.
+  /api/v1/projects/{project}/environments/{environment}/secrets/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Secret"
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SecretWrite"
+      responses:
+        "201":
+          description: Created
+  /api/v1/projects/{project}/environments/{environment}/secrets/{secret}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Secret"
+    patch:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SecretWrite"
+      responses:
+        "200":
+          description: OK
+    delete:
+      responses:
+        "204":
+          description: Deleted
+  # An action without an item path is not a resource.
+  /api/v1/projects/{id}/archive/:
+    post:
+      responses:
+        "202":
+          description: Accepted
+components:
+  schemas:
+    ProjectWrite:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+    Project:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+    VariableWrite:
+      type: object
+      required: [key, value]
+      properties:
+        key:
+          type: string
+        value:
+          type: string
+    Variable:
+      type: object
+      x-primary-key: "{project}:{key}"
+      required: [key, value]
+      properties:
+        key:
+          type: string
+        value:
+          type: string
+    EnvironmentWrite:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+    Environment:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        project:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+    SecretWrite:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+    Secret:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string

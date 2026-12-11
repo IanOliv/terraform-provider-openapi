@@ -45,6 +45,9 @@ func attrMapToJSON(attrs map[string]attr.Value, fields []*spec.FieldSpec) map[st
 	}
 	result := make(map[string]any, len(fields))
 	for _, f := range fields {
+		if f.Synthetic {
+			continue // a parent path parameter that is not an API property
+		}
 		v, ok := attrs[f.Name]
 		if !ok {
 			continue
@@ -127,6 +130,10 @@ func jsonToObject(
 	attrs := make(map[string]attr.Value, len(attrTypes))
 	if len(fields) > 0 {
 		for _, f := range fields {
+			if f.Synthetic {
+				attrs[f.Name] = types.StringNull() // not in API responses; set by the caller
+				continue
+			}
 			attrs[f.Name] = jsonToAttrField(raw[f.OASName], attrTypes[f.Name], f)
 		}
 	} else {

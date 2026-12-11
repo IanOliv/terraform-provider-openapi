@@ -42,6 +42,9 @@ type collectionKind struct {
 	// clientAssigned is true when the client sends the key in the create body; otherwise the
 	// server assigns an integer.
 	clientAssigned bool
+	// parentField, when set on a nested collection, is the property the server fills with the
+	// integer key of the parent item on create, as APIs echoing a foreign key do.
+	parentField string
 }
 
 // crudServer is a generic in-memory REST API for acceptance tests. Under basePath it serves, for
@@ -89,7 +92,20 @@ func newCRUDServer(t *testing.T, token string, collections ...string) *crudServe
 func (self *crudServer) withKey(collection, field string, clientAssigned bool) *crudServer {
 	self.mu.Lock()
 	defer self.mu.Unlock()
-	self.kinds[collection] = collectionKind{field: field, clientAssigned: clientAssigned}
+	kind := self.kinds[collection]
+	kind.field, kind.clientAssigned = field, clientAssigned
+	self.kinds[collection] = kind
+	return self
+}
+
+// withParentField makes the server set field to the integer key of the parent item when it
+// creates an item of a nested collection. It returns the server for chaining.
+func (self *crudServer) withParentField(collection, field string) *crudServer {
+	self.mu.Lock()
+	defer self.mu.Unlock()
+	kind := self.kinds[collection]
+	kind.parentField = field
+	self.kinds[collection] = kind
 	return self
 }
 
@@ -261,7 +277,11 @@ func (self *crudServer) handle(w http.ResponseWriter, r *http.Request) {
 		case http.MethodGet:
 			writeJSON(w, http.StatusOK, self.sortedItems(strings.Join(parts, "/")))
 		case http.MethodPost:
-			self.create(w, r, items, self.kinds[parts[len(parts)-1]])
+			parent := ""
+			if len(parts) > 1 {
+				parent = parts[len(parts)-2]
+			}
+			self.create(w, r, items, self.kinds[parts[len(parts)-1]], parent)
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
@@ -318,6 +338,7 @@ func (self *crudServer) create(
 	r *http.Request,
 	items map[string]map[string]any,
 	kind collectionKind,
+	parent string,
 ) {
 	body := map[string]any{}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
@@ -341,6 +362,14 @@ func (self *crudServer) create(
 		body[kind.field] = self.nextID
 	}
 	body["id"] = self.nextID
+	if kind.parentField != "" {
+		n, err := strconv.Atoi(parent)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"detail": "parent key is not an integer"})
+			return
+		}
+		body[kind.parentField] = n
+	}
 	items[key] = body
 	writeJSON(w, http.StatusCreated, body)
 }
