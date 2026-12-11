@@ -7,17 +7,16 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	dsschema "github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
-	"github.com/republique-et-canton-de-geneve/terraform-provider-openapi/internal/spec"
 )
 
 var _ datasource.DataSource = &ManifestDataSource{}
 
-// ManifestDataSource is a built-in data source that exposes every resource and data source the
-// provider discovered from the OpenAPI spec, so users can introspect available types from within
-// Terraform itself.
+// ManifestDataSource is the built-in catalog data source. It exposes every resource and data
+// source the provider discovered, across every service in manifest mode, so users can introspect
+// available types from within Terraform itself.
 type ManifestDataSource struct {
-	specs  []*spec.ResourceSpec
-	prefix string
+	entries []catalogEntry
+	prefix  string
 }
 
 type manifestState struct {
@@ -25,6 +24,7 @@ type manifestState struct {
 }
 
 type manifestEntry struct {
+	Service        types.String `tfsdk:"service"`
 	ResourceType   types.String `tfsdk:"resource_type"`
 	DatasourceType types.String `tfsdk:"datasource_type"`
 	ItemPath       types.String `tfsdk:"item_path"`
@@ -51,6 +51,11 @@ func (self *ManifestDataSource) Schema(
 ) {
 	entry := dsschema.NestedAttributeObject{
 		Attributes: map[string]dsschema.Attribute{
+			"service": dsschema.StringAttribute{
+				Computed: true,
+				MarkdownDescription: "Service that owns the resource in OPENAPI_MANIFEST mode, " +
+					"empty in single-spec OPENAPI_SPEC mode.",
+			},
 			"resource_type": dsschema.StringAttribute{
 				Computed:            true,
 				MarkdownDescription: "Terraform resource type name, e.g. `openapi_vlan`.",
@@ -86,7 +91,7 @@ func (self *ManifestDataSource) Schema(
 	resp.Schema = dsschema.Schema{
 		MarkdownDescription: fmt.Sprintf(
 			"Built-in data source that lists every resource and data source discovered from the "+
-				"OpenAPI spec. "+
+				"OpenAPI spec, or from every service of the manifest. "+
 				"Use it to introspect available types without reading the spec directly.\n\n"+
 				"```hcl\ndata \"%s_manifest\" \"all\" {}\n```", self.prefix),
 		Attributes: map[string]dsschema.Attribute{
@@ -99,25 +104,21 @@ func (self *ManifestDataSource) Schema(
 	}
 }
 
-// Read populates the manifest from the in-memory spec list — no HTTP call needed.
+// Read populates the manifest from the in-memory catalog, in catalog order — no HTTP call needed.
 func (self *ManifestDataSource) Read(
 	ctx context.Context,
 	_ datasource.ReadRequest,
 	resp *datasource.ReadResponse,
 ) {
-	entries := make([]manifestEntry, 0, len(self.specs))
-	for _, s := range self.specs {
-		dsType := ""
-		listPath := ""
-		if s.ListPath != "" {
-			dsType = self.prefix + "_" + s.PluralName
-			listPath = s.ListPath
-		}
+	entries := make([]manifestEntry, 0, len(self.entries))
+	for _, e := range self.entries {
+		s := e.Spec
 		entries = append(entries, manifestEntry{
-			ResourceType:   types.StringValue(self.prefix + "_" + s.SingularName),
-			DatasourceType: types.StringValue(dsType),
+			Service:        types.StringValue(e.Service),
+			ResourceType:   types.StringValue(e.ResourceTypeName),
+			DatasourceType: types.StringValue(e.DataSourceTypeName),
 			ItemPath:       types.StringValue(s.ItemPath),
-			ListPath:       types.StringValue(listPath),
+			ListPath:       types.StringValue(s.ListPath),
 			CanCreate:      types.BoolValue(s.HasCreate),
 			CanUpdate:      types.BoolValue(s.HasUpdate),
 			CanDelete:      types.BoolValue(s.HasDelete),

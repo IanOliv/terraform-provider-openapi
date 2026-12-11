@@ -3,6 +3,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -21,14 +22,15 @@ import (
 // Ensure OpenAPIProvider satisfies various provider interfaces.
 var _ provider.Provider = &OpenAPIProvider{}
 
-// OpenAPIProvider is initialised once per Terraform run. The OpenAPI spec is loaded from
-// OPENAPI_SPEC at New() time so that Resources() can return the full list of dynamically
-// discovered resource types before Configure() is called.
+// OpenAPIProvider is initialised once per Terraform run. The OpenAPI spec (OPENAPI_SPEC) or the
+// service manifest (OPENAPI_MANIFEST) is loaded at New() time so that Resources() can return the
+// full list of dynamically discovered resource types before Configure() is called.
 type OpenAPIProvider struct {
 	version     string
 	prefix      string           // resource name prefix, e.g. "openapi" produces openapi_<name>
 	untypedMode UntypedFieldMode // how untyped OAS fields are exposed
-	specs       []*spec.ResourceSpec
+	catalog     *catalog         // ordered union of every registered resource
+	getenv      func(string) string
 }
 
 type OpenAPIProviderModel struct {
@@ -149,7 +151,16 @@ func (self *OpenAPIProvider) Configure(
 		}
 	}
 
-	url := os.Getenv("OPENAPI_URL")
+	if self.catalog.manifestMode {
+		// Service binding lands in the next change; fail closed instead of reading the global
+		// OPENAPI_URL and OPENAPI_TOKEN variables in manifest mode.
+		resp.Diagnostics.AddError(
+			"Manifest Mode Not Configurable",
+			"OPENAPI_MANIFEST mode cannot be configured by this build of the provider.")
+		return
+	}
+
+	url := self.getenv("OPENAPI_URL")
 	if !config.URL.IsNull() && !config.URL.IsUnknown() {
 		url = config.URL.ValueString()
 	}
@@ -161,22 +172,22 @@ func (self *OpenAPIProvider) Configure(
 		return
 	}
 
-	token := os.Getenv("OPENAPI_TOKEN")
+	token := self.getenv("OPENAPI_TOKEN")
 	if !config.Token.IsNull() && !config.Token.IsUnknown() {
 		token = config.Token.ValueString()
 	}
 
-	insecure := os.Getenv("OPENAPI_INSECURE") == "true"
+	insecure := self.getenv("OPENAPI_INSECURE") == "true"
 	if !config.Insecure.IsNull() && !config.Insecure.IsUnknown() {
 		insecure = config.Insecure.ValueBool()
 	}
 
-	okLevel := envOr("OPENAPI_OK_LOG_LEVEL", "TRACE")
+	okLevel := lookupOr(self.getenv, "OPENAPI_OK_LOG_LEVEL", "TRACE")
 	if !config.OKLevel.IsNull() && !config.OKLevel.IsUnknown() {
 		okLevel = config.OKLevel.ValueString()
 	}
 
-	koLevel := envOr("OPENAPI_KO_LOG_LEVEL", "ERROR")
+	koLevel := lookupOr(self.getenv, "OPENAPI_KO_LOG_LEVEL", "ERROR")
 	if !config.KOLevel.IsNull() && !config.KOLevel.IsUnknown() {
 		koLevel = config.KOLevel.ValueString()
 	}
@@ -194,49 +205,51 @@ func (self *OpenAPIProvider) Configure(
 	resp.DataSourceData = client
 }
 
-// Resources returns one resource factory per discovered spec.
+// Resources returns one resource factory per catalog entry, in catalog order.
 func (self *OpenAPIProvider) Resources(ctx context.Context) []func() resource.Resource {
-	factories := make([]func() resource.Resource, 0, len(self.specs))
-	for _, s := range self.specs {
-		tfSchema, attrTypes, timeoutsType := buildResourceSchema(s.Fields, s.Timeouts)
+	factories := make([]func() resource.Resource, 0, len(self.catalog.entries))
+	for _, e := range self.catalog.entries {
+		tfSchema, attrTypes, timeoutsType := buildResourceSchema(e.Spec.Fields, e.Spec.Timeouts)
 		tflog.Debug(
 			ctx,
 			"registered resource",
-			map[string]any{"type": self.prefix + "_" + s.SingularName})
+			map[string]any{"type": e.ResourceTypeName, "service": e.Service})
 		factories = append(factories, func() resource.Resource {
 			return &DynamicResource{
-				spec:         s,
+				spec:         e.Spec,
 				tfSchema:     tfSchema,
 				attrTypes:    attrTypes,
 				timeoutsType: timeoutsType,
-				prefix:       self.prefix,
+				typeName:     e.ResourceTypeName,
+				service:      e.Service,
 			}
 		})
 	}
 	return factories
 }
 
-// DataSources returns one data source factory per discovered spec that has a list path,
-// plus the built-in manifest data source.
+// DataSources returns one data source factory per catalog entry that has a list path, plus the
+// built-in catalog data source.
 func (self *OpenAPIProvider) DataSources(ctx context.Context) []func() datasource.DataSource {
-	factories := make([]func() datasource.DataSource, 0, len(self.specs)+1)
+	factories := make([]func() datasource.DataSource, 0, len(self.catalog.entries)+1)
 	factories = append(factories, func() datasource.DataSource {
-		return &ManifestDataSource{specs: self.specs, prefix: self.prefix}
+		return &ManifestDataSource{entries: self.catalog.entries, prefix: self.prefix}
 	})
 	tflog.Debug(ctx, "registered data source", map[string]any{"type": self.prefix + "_manifest"})
-	for _, s := range self.specs {
-		if s.ListPath == "" {
+	for _, e := range self.catalog.entries {
+		if e.DataSourceTypeName == "" {
 			continue
 		}
-		attrTypes := buildDataSourceAttrTypes(s.Fields)
+		attrTypes := buildDataSourceAttrTypes(e.Spec.Fields)
 		tflog.Debug(
 			ctx,
 			"registered data source",
-			map[string]any{"type": self.prefix + "_" + s.PluralName})
+			map[string]any{"type": e.DataSourceTypeName, "service": e.Service})
 		factories = append(factories, func() datasource.DataSource {
 			return &DynamicDataSource{
-				spec:        s,
-				prefix:      self.prefix,
+				spec:        e.Spec,
+				typeName:    e.DataSourceTypeName,
+				service:     e.Service,
 				untypedMode: self.untypedMode,
 				attrTypes:   attrTypes,
 			}
@@ -245,38 +258,112 @@ func (self *OpenAPIProvider) DataSources(ctx context.Context) []func() datasourc
 	return factories
 }
 
-// New returns the provider factory used by providerserver.Serve. The spec is loaded at call time
-// so Resources() is fully populated before Configure() runs. If the spec is missing or unreadable,
-// the process exits immediately: there is nothing useful the provider can do without it.
+// New returns the provider factory used by providerserver.Serve. The spec or manifest is loaded at
+// call time so Resources() is fully populated before Configure() runs. On any startup error the
+// process prints the error and exits with status 1: there is nothing useful the provider can do
+// without its catalog.
 func New(version string) func() provider.Provider {
-	prefix := envOr("OPENAPI_PREFIX", "openapi")
-
-	specSource := os.Getenv("OPENAPI_SPEC")
-	if specSource == "" {
-		fmt.Fprintln(os.Stderr, "error: OPENAPI_SPEC is not set. "+
-			"Export it to the path or URL of your OpenAPI 3 spec before running Terraform.")
+	factory, err := NewWithEnv(version, os.Getenv)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %s\n", err)
 		os.Exit(1)
 	}
+	return factory
+}
 
-	rawMode := envOr("OPENAPI_UNTYPED_MODE", string(UntypedFieldModeJSON))
+// NewWithEnv is the error-returning provider constructor. It reads every environment variable
+// through getenv, selects the legacy or manifest mode, loads and discovers every spec, builds the
+// catalog and validates it. It never exits the process.
+func NewWithEnv(version string, getenv func(string) string) (func() provider.Provider, error) {
+	if getenv == nil {
+		return nil, errors.New("internal error: no environment lookup function")
+	}
+	prefix := lookupOr(getenv, "OPENAPI_PREFIX", "openapi")
+
+	specSource := getenv("OPENAPI_SPEC")
+	manifestSource := getenv("OPENAPI_MANIFEST")
+	switch {
+	case specSource != "" && manifestSource != "":
+		return nil, errors.New("OPENAPI_SPEC and OPENAPI_MANIFEST are both set. " +
+			"Unset one of them: OPENAPI_SPEC selects single-spec mode, " +
+			"OPENAPI_MANIFEST selects multi-spec manifest mode")
+	case specSource == "" && manifestSource == "":
+		return nil, errors.New("neither OPENAPI_SPEC nor OPENAPI_MANIFEST is set. " +
+			"Export OPENAPI_SPEC to the path or URL of your OpenAPI 3 spec, or " +
+			"OPENAPI_MANIFEST to the path or URL of a service manifest, before running Terraform")
+	}
+
+	rawMode := lookupOr(getenv, "OPENAPI_UNTYPED_MODE", string(UntypedFieldModeJSON))
 	untypedMode := UntypedFieldMode(rawMode)
 	switch untypedMode {
 	case UntypedFieldModeJSON, UntypedFieldModeError:
 	default:
-		fmt.Fprintf(os.Stderr,
-			"error: invalid OPENAPI_UNTYPED_MODE %q, must be json or error\n", rawMode)
-		os.Exit(1)
+		return nil, fmt.Errorf("invalid OPENAPI_UNTYPED_MODE %q, must be json or error", rawMode)
 	}
 
-	model, err := spec.LoadModel(specSource)
+	var (
+		cat *catalog
+		err error
+	)
+	if specSource != "" {
+		cat, err = loadLegacyCatalog(prefix, specSource)
+	} else {
+		cat, err = loadManifestCatalog(prefix, manifestSource)
+	}
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "error: unable to load spec from %s: %s\n", specSource, err)
-		os.Exit(1)
+		return nil, err
+	}
+	if err := validateCatalog(cat, untypedMode); err != nil {
+		return nil, err
 	}
 
-	specs := spec.DiscoverResources(model)
+	return func() provider.Provider {
+		return &OpenAPIProvider{
+			version:     version,
+			prefix:      prefix,
+			untypedMode: untypedMode,
+			catalog:     cat,
+			getenv:      getenv,
+		}
+	}, nil
+}
 
-	for _, s := range specs {
+// loadLegacyCatalog loads the single spec named by OPENAPI_SPEC with the legacy loader.
+func loadLegacyCatalog(prefix, source string) (*catalog, error) {
+	model, err := spec.LoadModel(source)
+	if err != nil {
+		return nil, fmt.Errorf("unable to load spec from %s: %s", spec.RedactURL(source), err)
+	}
+	return buildLegacyCatalog(prefix, spec.DiscoverResources(model))
+}
+
+// loadManifestCatalog loads the service manifest and every spec it lists, in service name order.
+func loadManifestCatalog(prefix, source string) (*catalog, error) {
+	manifest, err := spec.LoadManifest(source)
+	if err != nil {
+		return nil, fmt.Errorf("unable to load OPENAPI_MANIFEST: %w", err)
+	}
+	services := make([]catalogService, 0, len(manifest.Services))
+	for _, svc := range manifest.Services {
+		model, err := spec.LoadModelWithTimeout(svc.ResolvedSpec)
+		if err != nil {
+			return nil, fmt.Errorf("unable to load spec for service %q from %s: %w",
+				svc.Name, spec.RedactURL(svc.ResolvedSpec), err)
+		}
+		services = append(services, catalogService{
+			Name:   svc.Name,
+			Prefix: svc.Prefix,
+			Specs:  spec.DiscoverResources(model),
+		})
+	}
+	return buildCatalog(prefix, true, services)
+}
+
+// validateCatalog runs the startup checks on every entry: x-timeout values must be positive
+// durations and, with OPENAPI_UNTYPED_MODE=error, no field may be untyped.
+func validateCatalog(cat *catalog, untypedMode UntypedFieldMode) error {
+	for _, e := range cat.entries {
+		s := e.Spec
 		for _, op := range []struct{ name, val string }{
 			{"list", s.Timeouts.List},
 			{"create", s.Timeouts.Create},
@@ -289,38 +376,31 @@ func New(version string) func() provider.Provider {
 			}
 			d, err := time.ParseDuration(op.val)
 			if err != nil || d <= 0 {
-				fmt.Fprintf(os.Stderr,
-					"error: resource %q x-timeout %q=%q is not a valid positive duration\n",
-					s.SingularName, op.name, op.val)
-				os.Exit(1)
+				return fmt.Errorf("resource %q x-timeout %q=%q is not a valid positive duration",
+					e.owner(), op.name, op.val)
 			}
 		}
 	}
 
 	if untypedMode == UntypedFieldModeError {
-		for _, s := range specs {
-			if paths := collectUntypedFields(s.Fields, ""); len(paths) > 0 {
-				fmt.Fprintf(os.Stderr,
-					"error: resource %q has untyped fields %s and OPENAPI_UNTYPED_MODE=error\n",
-					s.SingularName, strings.Join(paths, ", "))
-				os.Exit(1)
+		for _, e := range cat.entries {
+			if paths := collectUntypedFields(e.Spec.Fields, ""); len(paths) > 0 {
+				return fmt.Errorf("resource %q has untyped fields %s and OPENAPI_UNTYPED_MODE=error",
+					e.owner(), strings.Join(paths, ", "))
 			}
 		}
 	}
-
-	return func() provider.Provider {
-		return &OpenAPIProvider{
-			version:     version,
-			prefix:      prefix,
-			untypedMode: untypedMode,
-			specs:       specs,
-		}
-	}
+	return nil
 }
 
 // envOr returns the value of the environment variable key, or fallback if unset or empty.
 func envOr(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
+	return lookupOr(os.Getenv, key, fallback)
+}
+
+// lookupOr returns getenv(key), or fallback if the value is empty.
+func lookupOr(getenv func(string) string, key, fallback string) string {
+	if v := getenv(key); v != "" {
 		return v
 	}
 	return fallback

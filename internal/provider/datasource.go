@@ -21,7 +21,8 @@ var _ datasource.DataSourceWithConfigure = &DynamicDataSource{}
 // DynamicDataSource defines the data source implementation.
 type DynamicDataSource struct {
 	spec        *spec.ResourceSpec
-	prefix      string
+	typeName    string // full Terraform type name from the catalog entry
+	service     string // owning service; empty in legacy mode
 	untypedMode UntypedFieldMode
 	attrTypes   map[string]attr.Type
 	client      *Client
@@ -31,13 +32,13 @@ type listState struct {
 	Items types.List `tfsdk:"items"`
 }
 
-// Metadata sets the data source type name to <prefix>_<resource-name>.
+// Metadata sets the data source type name computed by the catalog.
 func (self *DynamicDataSource) Metadata(
 	ctx context.Context,
 	req datasource.MetadataRequest,
 	resp *datasource.MetadataResponse,
 ) {
-	resp.TypeName = self.prefix + "_" + self.spec.PluralName
+	resp.TypeName = self.typeName
 }
 
 // Schema returns a single computed "items" list containing one object per API item.

@@ -1,0 +1,7 @@
+version: "1.0"
+services:
+  network:
+    spec: network.yaml
+    prefix: net
+  compute:
+    spec: ./compute.yaml

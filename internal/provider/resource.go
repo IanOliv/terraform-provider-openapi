@@ -21,7 +21,8 @@ type DynamicResource struct {
 	tfSchema     tfschema.Schema
 	attrTypes    map[string]attr.Type
 	timeoutsType types.ObjectType
-	prefix       string
+	typeName     string // full Terraform type name from the catalog entry
+	service      string // owning service; empty in legacy mode
 	client       *Client
 }
 
@@ -30,13 +31,13 @@ var _ resource.Resource = &DynamicResource{}
 var _ resource.ResourceWithConfigure = &DynamicResource{}
 var _ resource.ResourceWithImportState = &DynamicResource{}
 
-// Metadata sets the resource type name to <prefix>_<resource-name>.
+// Metadata sets the resource type name computed by the catalog.
 func (self *DynamicResource) Metadata(
 	ctx context.Context,
 	req resource.MetadataRequest,
 	resp *resource.MetadataResponse,
 ) {
-	resp.TypeName = self.prefix + "_" + self.spec.SingularName
+	resp.TypeName = self.typeName
 }
 
 // Schema returns the Terraform schema built from the OAS3 item schema at startup.
