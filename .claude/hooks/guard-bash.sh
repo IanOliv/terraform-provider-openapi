@@ -6,7 +6,8 @@ cmd=$(jq -r '.tool_input.command // empty' 2>/dev/null) || exit 0
 
 block() { echo "Blocked by .claude/hooks/guard-bash.sh: $1" >&2; exit 2; }
 
-# Split on command separators so each rule only sees one simple command.
+# Drop quoted strings (commit messages, grep patterns), then split on command separators
+# so each rule only sees one simple command.
 while IFS= read -r seg; do
   case "$seg" in
     *git*push*)
@@ -41,5 +42,5 @@ while IFS= read -r seg; do
     && block "history rewriting is not allowed."
   echo "$seg" | grep -Eq '(^|[[:space:]])git[[:space:]]+branch[[:space:]]+(.*[[:space:]])?-D[[:space:]]+(main|master)([[:space:]]|$)' \
     && block "deleting the default branch is not allowed."
-done < <(printf '%s\n' "$cmd" | sed -E 's/(&&|\|\||;|\|)/\n/g')
+done < <(printf '%s\n' "$cmd" | sed -E "s/'[^']*'/ Q /g; s/\"[^\"]*\"/ Q /g" | sed -E 's/(&&|\|\||;|\|)/\n/g')
 exit 0

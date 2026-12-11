@@ -5,9 +5,8 @@ description: Prepare CP-07 release readiness for the fork without publishing any
 
 # Release readiness (never publishes)
 
-Publishing a tag or GitHub release, merging to the default branch and pushing upstream all
-need explicit owner approval. This skill stops before any of them. Report CP-07 as
-`Pending approval`, not complete.
+Publishing a tag or GitHub release, merging to the default branch and pushing upstream need
+explicit owner approval. Stop before any of them; report CP-07 as `Pending approval`.
 
 ## 1. Preconditions
 
@@ -61,7 +60,5 @@ decision — raise it.
 
 ## 6. Report
 
-Version recommendation with reasoning, changelog diff, snapshot artifact list with
-checksums, checks run with real results, and the list of actions waiting for owner
-approval (tag, release, PR merge). Never run `gh release create`, `git tag` + push, or
-`goreleaser release` without `--snapshot`.
+Version recommendation with reasoning, changelog diff, snapshot artifacts with checksums,
+real check results, and the actions waiting for owner approval (tag, release, PR merge).
