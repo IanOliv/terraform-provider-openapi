@@ -89,11 +89,11 @@ func checkEmpty(servers map[*crudServer]string) resource.TestCheckFunc {
 	}
 }
 
-// countMethod returns how many requests with the given method a mock received.
-func countMethod(s *crudServer, method string) int {
+// countPosts returns how many POST (create) requests a mock received.
+func countPosts(s *crudServer) int {
 	n := 0
 	for _, r := range s.Requests() {
-		if r.Method == method {
+		if r.Method == http.MethodPost {
 			n++
 		}
 	}
@@ -482,7 +482,7 @@ resource "openapi_gadget" "g" {
 				Config:                   config,
 				PlanOnly:                 true,
 				PreConfig: func() {
-					postsBeforeMigration = countMethod(api, http.MethodPost)
+					postsBeforeMigration = countPosts(api)
 				},
 			},
 			{
@@ -492,7 +492,7 @@ resource "openapi_gadget" "g" {
 					resource.TestCheckResourceAttr("openapi_gadget.g", "size", "5"),
 					checkItems(api, "gadgets", "g1"),
 					func(*terraform.State) error {
-						if n := countMethod(api, http.MethodPost); n != postsBeforeMigration {
+						if n := countPosts(api); n != postsBeforeMigration {
 							return fmt.Errorf("manifest mode re-created the resource (%d POSTs)", n)
 						}
 						return nil
@@ -619,7 +619,82 @@ resource "openapi_compute_vm" "web" {
 	if !checked {
 		t.Error("expected the create to fail with an API error")
 	}
-	if countMethod(compute, http.MethodPost) == 0 {
+	if countPosts(compute) == 0 {
 		t.Error("expected the create request to reach the mock API")
+	}
+}
+
+// TestAccManifest_prefixMigrationRemovedImport documents the migration to a non-empty service
+// prefix. Terraform cannot move state across resource types for this provider (no `moved`
+// support across types, and `terraform state mv` requires matching types), and a manifest-mode
+// provider has no schema for the old type, so the old address is forgotten while still in
+// single-spec mode, then imported under the new name in manifest mode.
+func TestAccManifest_prefixMigrationRemovedImport(t *testing.T) {
+	api := newCRUDServer(t, legacyToken, "gadgets")
+	legacy := accFactories(t, map[string]string{
+		"OPENAPI_SPEC":  fixture("acc_legacy.yaml"),
+		"OPENAPI_URL":   api.URL(),
+		"OPENAPI_TOKEN": legacyToken,
+	})
+	manifest := accFactories(t, map[string]string{
+		"OPENAPI_MANIFEST":     writeManifest(t, map[string]string{"legacy": "acc_legacy.yaml"}, nil),
+		"OPENAPI_LEGACY_URL":   api.URL(),
+		"OPENAPI_LEGACY_TOKEN": legacyToken,
+	})
+	resource.Test(t, resource.TestCase{
+		CheckDestroy: checkEmpty(map[*crudServer]string{api: "gadgets"}),
+		Steps: []resource.TestStep{
+			{
+				ProtoV6ProviderFactories: legacy,
+				Config: `
+provider "openapi" {}
+
+resource "openapi_gadget" "g" {
+  name = "g1"
+}
+`,
+			},
+			{
+				// Single-spec mode: forget the old address without deleting the API object.
+				ProtoV6ProviderFactories: legacy,
+				Config: `
+provider "openapi" {}
+
+removed {
+  from = openapi_gadget.g
+
+  lifecycle {
+    destroy = false
+  }
+}
+`,
+				Check: checkItems(api, "gadgets", "g1"),
+			},
+			{
+				// Manifest mode: adopt the object under its prefixed type name.
+				ProtoV6ProviderFactories: manifest,
+				Config: `
+provider "openapi" {}
+
+import {
+  to = openapi_legacy_gadget.g
+  id = "1"
+}
+
+resource "openapi_legacy_gadget" "g" {
+  name = "g1"
+}
+`,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("openapi_legacy_gadget.g", "id", "1"),
+					checkItems(api, "gadgets", "g1"),
+				),
+			},
+		},
+	})
+
+	if !t.Skipped() && countPosts(api) != 1 {
+		t.Errorf("POST count = %d, want 1: the object must never be re-created",
+			countPosts(api))
 	}
 }
