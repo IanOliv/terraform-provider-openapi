@@ -42,14 +42,18 @@ Skills: `/verify`, `/testacc`, `/adr`, `/checkpoint`, `/release-check`. Agents: 
   `### Fix and enhancements`.
 - Never edit `go.sum` by hand; run `go mod tidy`. Small, reviewable commits.
 
-## Current work: issue #5 — Multi-Spec Manifest Engine
+## Current work: issues #5 (multi-spec manifest) and #6 (Dikhan parity)
 
-One provider identity and one binary; several independent OpenAPI contracts loaded from a
-manifest (`OPENAPI_MANIFEST`) before schema discovery; a union catalog of resources and
+Issue #5: one provider identity and one binary; several independent OpenAPI contracts loaded
+from a manifest (`OPENAPI_MANIFEST`) before schema discovery; a union catalog of resources and
 data sources with service ownership; provider aliases bound to a `service`, each with its
-own URL, credentials and client. The issue and its comments are the source of truth.
+own URL, credentials and client. The issues and their comments are the source of truth.
 
-Checkpoints:
+Issue #6: phases 1-6 accepted, phase 7 (closure) delivered, awaiting review; see
+`docs/architecture/parity/` (plan, final matrix), ADRs 0013-0017 and
+`docs/guides/migrating-from-dikhan.md`. CP-07 publication needs owner approval.
+
+Issue #5 checkpoints:
 - [x] CP-01 Fork baseline
 - [x] CP-02 Architecture approach selected (approach C)
 - [x] CP-03 Reverse-engineer the existing Go implementation
