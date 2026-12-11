@@ -161,6 +161,38 @@ func pathExcluded(info *pathInfo) (bool, error) {
 	return excluded, nil
 }
 
+// validatePathControls validates the x-tf-exclude and x-tf-name values of one path. Collection
+// and item paths also have the placement of x-tf-name checked; on other paths only the values
+// are checked, since they do not affect any resource.
+func validatePathControls(info *pathInfo, role pathRole) error {
+	if _, err := pathExcluded(info); err != nil {
+		return err
+	}
+	if role == roleCollection || role == roleItem {
+		_, err := pathNames(info)
+		return err
+	}
+	check := func(ext *orderedmap.Map[string, *yaml.Node], where string) error {
+		node := extensionNode(ext, extName)
+		if node == nil {
+			return nil
+		}
+		if _, err := strictName(node, extName); err != nil {
+			return &DiscoveryError{Path: info.path, Msg: where + ": " + err.Error()}
+		}
+		return nil
+	}
+	if err := check(info.item.Extensions, "path item"); err != nil {
+		return err
+	}
+	for _, op := range pathOperations(info.item) {
+		if err := check(op.op.Extensions, op.method+" operation"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // nameSource is one place an x-tf-name value was read from.
 type nameSource struct {
 	where string

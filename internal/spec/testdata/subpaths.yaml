@@ -1,0 +1,81 @@
+openapi: "3.0.3"
+info:
+  title: Sub-paths after item paths
+  version: "1"
+paths:
+  # Scenario A: x-tf-exclude on the item path still applies when sub-paths follow it.
+  /api/widgets/:
+    get:
+      responses:
+        "200":
+          description: OK
+  /api/widgets/{id}/:
+    x-tf-exclude: true
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Thing"
+  /api/widgets/{id}/history/:
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Event"
+  # Scenario B: x-tf-exclude and x-tf-name on a sub-path do not touch the parent resource, and
+  # the sub-path declared after the item path does not replace it.
+  /api/gadgets/:
+    get:
+      responses:
+        "200":
+          description: OK
+  /api/gadgets/{id}/:
+    x-tf-name: device
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Thing"
+  /api/gadgets/{id}/restart/:
+    x-tf-exclude: true
+    x-tf-name: restart_action
+    post:
+      x-tf-name: restart_action
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Event"
+  /api/gadgets/{id}/parts/{part}/:
+    get:
+      x-tf-exclude: false
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Event"
+components:
+  schemas:
+    Thing:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+    Event:
+      type: object
+      properties:
+        at:
+          type: string
+        kind:
+          type: string

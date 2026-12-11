@@ -160,7 +160,7 @@ func TestDiscoverResources_ControlErrors(t *testing.T) {
 			want: []string{"x-tf-exclude must be the boolean true or false, got a mapping"},
 		},
 		{
-			name: "exclude invalid on unused path",
+			name: "exclude invalid on nested path",
 			paths: `
   /things/{id}/:
 ` + okGet + `
@@ -248,6 +248,67 @@ func TestDiscoverResources_ControlErrors(t *testing.T) {
 			},
 		},
 		{
+			name: "exclude invalid on parameter-first path",
+			paths: `
+  /things/{id}/:
+` + okGet + `
+  /{tenant}/things/:
+    x-tf-exclude: "yes"
+    get:
+      responses: {"200": {description: OK}}
+`,
+			want: []string{`path "/{tenant}/things/"`, "x-tf-exclude must be the boolean"},
+		},
+		{
+			name: "name invalid on root path",
+			paths: `
+  /things/{id}/:
+` + okGet + `
+  /:
+    x-tf-name: Root
+    get:
+      responses: {"200": {description: OK}}
+`,
+			want: []string{`path "/"`, `x-tf-name "Root" must match`},
+		},
+		{
+			name: "name invalid on nested path operation",
+			paths: `
+  /things/{id}/:
+` + okGet + `
+  /things/{id}/history/:
+    get:
+      x-tf-name: History
+      responses: {"200": {description: OK}}
+`,
+			want: []string{`path "/things/{id}/history/"`, "get operation", `x-tf-name "History" must match`},
+		},
+		{
+			name: "competing item paths",
+			paths: `
+  /a-b/{id}/:
+` + okGet + `
+  /a_b/{id}/:
+` + okGet,
+			want: []string{
+				`path "/a_b/{id}/"`,
+				`paths "/a-b/{id}/" and "/a_b/{id}/" are both the item path of resource "a_b"`,
+			},
+		},
+		{
+			name: "competing collection paths",
+			paths: `
+  /a-b/:
+    get:
+      responses: {"200": {description: OK}}
+  /a_b/:
+    get:
+      responses: {"200": {description: OK}}
+  /a_b/{id}/:
+` + okGet,
+			want: []string{`paths "/a-b/" and "/a_b/" are both the collection path of resource "a_b"`},
+		},
+		{
 			name: "conflicting names on item path",
 			paths: `
   /things/:
@@ -320,7 +381,7 @@ func TestDiscoverResources_FieldNameErrors(t *testing.T) {
           type: object
           properties:
             ttl: {type: integer, x-tf-field-name: "ttl-seconds"}`,
-			want: []string{`property "settings": property "ttl"`, `x-tf-field-name "ttl-seconds"`},
+			want: []string{`property "settings.ttl": x-tf-field-name "ttl-seconds"`},
 		},
 		{
 			name: "identifier renamed",
@@ -339,6 +400,49 @@ func TestDiscoverResources_FieldNameErrors(t *testing.T) {
 			properties: `
         limits: {type: object, x-tf-field-name: timeouts}`,
 			want: []string{`property "limits": x-tf-field-name "timeouts" is reserved`},
+		},
+		{
+			name: "collision in array items",
+			properties: `
+        spec:
+          type: object
+          properties:
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  name: {type: string}
+                  label: {type: string, x-tf-field-name: name}`,
+			want: []string{
+				`properties "name" and "label" of object "spec.items[]" both map to attribute "name"`,
+			},
+		},
+		{
+			name: "invalid value in array items",
+			properties: `
+        spec:
+          type: object
+          properties:
+            items:
+              type: array
+              items:
+                type: object
+                properties:
+                  name: {type: string, x-tf-field-name: Name}`,
+			want: []string{`property "spec.items[].name": x-tf-field-name "Name" must match`},
+		},
+		{
+			name: "renamed to count",
+			properties: `
+        total: {type: integer, x-tf-field-name: count}`,
+			want: []string{`property "total": x-tf-field-name "count" is a Terraform meta-argument`},
+		},
+		{
+			name: "renamed to provider",
+			properties: `
+        vendor: {type: string, x-tf-field-name: provider}`,
+			want: []string{`x-tf-field-name "provider" is a Terraform meta-argument`},
 		},
 		{
 			name: "on array items",
@@ -364,6 +468,125 @@ func TestDiscoverResources_FieldNameErrors(t *testing.T) {
                 properties:`+strings.ReplaceAll(tt.properties, "\n", "\n          ")+`
 `), tt.want...)
 		})
+	}
+}
+
+func TestDiscoverResources_SubPaths(t *testing.T) {
+	specs := mustDiscover(t, mustParseFixture(t, "subpaths.yaml"))
+	if len(specs) != 1 {
+		t.Fatalf("got %d resources, want only device: %+v", len(specs), specs)
+	}
+	s := specs[0]
+	// Scenario A: widget stays excluded although /api/widgets/{id}/history/ follows its item path.
+	// Scenario B: x-tf-exclude and x-tf-name on /api/gadgets/{id}/restart/ leave gadget intact,
+	// and the sub-paths declared after /api/gadgets/{id}/ do not replace it.
+	if s.SingularName != "device" || s.PluralName != "devices" {
+		t.Errorf("name = %q/%q, want device/devices from the item path x-tf-name", s.SingularName, s.PluralName)
+	}
+	if s.ItemPath != "/api/gadgets/{id}/" || s.ListPath != "/api/gadgets/" || s.IDPathParam != "id" {
+		t.Errorf("paths = %q, %q, %q", s.ItemPath, s.ListPath, s.IDPathParam)
+	}
+	if got := attributeNames(s.Fields); strings.Join(got, ",") != "id,name" {
+		t.Errorf("fields = %v, want the item schema id,name", got)
+	}
+}
+
+func TestDiscoverResources_NestedPathNamePlacementNotChecked(t *testing.T) {
+	specs := mustDiscover(t, parseSpec(t, controlSpec(`
+  /things/{id}/:
+`+okGet+`
+  /things/{id}/history/:
+    get:
+      x-tf-name: thing_history
+      responses: {"200": {description: OK}}
+`)))
+	if len(specs) != 1 || specs[0].SingularName != "thing" || specs[0].ItemPath != "/things/{id}/" {
+		t.Fatalf("got %+v", specs)
+	}
+}
+
+func TestDiscoverResources_FieldNameOnReferencedSchema(t *testing.T) {
+	// An extension on a referenced schema applies to every property using it.
+	assertDiscoveryError(t, controlSpec(`
+  /things/{id}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: integer}
+                  owner: {$ref: "#/components/schemas/Contact"}
+                  editor: {$ref: "#/components/schemas/Contact"}
+components:
+  schemas:
+    Contact:
+      type: string
+      x-tf-field-name: contact
+`), `properties "owner" and "editor" of the resource schema both map to attribute "contact"`)
+}
+
+func TestDiscoverResources_RenamedFieldKeepsSensitivity(t *testing.T) {
+	specs := mustDiscover(t, parseSpec(t, controlSpec(`
+  /things/{id}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: integer}
+                  password: {type: string, x-tf-field-name: login_secret}
+                  apiKey: {type: string, x-tf-field-name: access_value}
+                  note: {type: string, x-tf-field-name: note_password}
+`)))
+	fields := fieldsByName(specs[0].Fields)
+	for _, name := range []string{"login_secret", "access_value"} {
+		if f := fields[name]; f == nil || !f.Sensitive {
+			t.Errorf("%s: sensitivity of the OAS name must survive the rename, got %+v", name, f)
+		}
+	}
+	// Sensitivity follows the OAS property name, not the attribute name.
+	if f := fields["note_password"]; f == nil || f.Sensitive {
+		t.Errorf("note_password: got %+v, want not sensitive", f)
+	}
+}
+
+func TestDiscoverResources_AutomaticReservedNamesUnchanged(t *testing.T) {
+	// Automatic names are not checked: a nested or top-level "timeouts" and a top-level "count"
+	// are discovered as before; see the provider tests for what the framework does with them.
+	specs := mustDiscover(t, parseSpec(t, controlSpec(`
+  /things/{id}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: integer}
+                  count: {type: integer}
+                  timeouts: {type: string}
+                  limits:
+                    type: object
+                    properties:
+                      timeouts: {type: integer}
+                      count: {type: integer}
+`)))
+	fields := fieldsByName(specs[0].Fields)
+	if fields["count"] == nil || fields["timeouts"] == nil {
+		t.Errorf("fields = %v", attributeNames(specs[0].Fields))
+	}
+	if got := attributeNames(fields["limits"].Nested); strings.Join(got, ",") != "timeouts,count" {
+		t.Errorf("limits = %v", got)
 	}
 }
 

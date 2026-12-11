@@ -168,3 +168,30 @@ func TestFindCommonPathPrefix(t *testing.T) {
 		})
 	}
 }
+
+// --- classifyPath --------------------------------------------------------------------------------
+
+func TestClassifyPath(t *testing.T) {
+	tests := []struct {
+		path, prefix string
+		wantName     string
+		wantRole     pathRole
+	}{
+		{"/api/widgets/", "/api/", "widgets", roleCollection},
+		{"/api/widgets", "/api/", "widgets", roleCollection},
+		{"/api/widgets/{id}/", "/api/", "widgets", roleItem},
+		{"/api/linux-vm/instances/{id}", "/api/", "linux_vm_instances", roleItem},
+		{"/api/widgets/{id}/history/", "/api/", "widgets", roleNested},
+		{"/api/widgets/{id}/parts/{part}/", "/api/", "widgets", roleNested},
+		{"/api/widgets/{a}/{b}/", "/api/", "widgets", roleNested},
+		{"/{tenant}/widgets/", "", "", roleNone},
+		{"/", "", "", roleNone},
+	}
+	for _, tt := range tests {
+		gotName, gotRole := classifyPath(tt.path, tt.prefix)
+		if gotName != tt.wantName || gotRole != tt.wantRole {
+			t.Errorf("classifyPath(%q, %q) = (%q, %d), want (%q, %d)",
+				tt.path, tt.prefix, gotName, gotRole, tt.wantName, tt.wantRole)
+		}
+	}
+}

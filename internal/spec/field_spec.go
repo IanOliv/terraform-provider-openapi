@@ -3,6 +3,7 @@ package spec
 import (
 	"fmt"
 	"log"
+	"slices"
 
 	"github.com/pb33f/libopenapi/datamodel/high/base"
 	yaml "go.yaml.in/yaml/v4"
@@ -52,6 +53,10 @@ func buildFieldSpecs(
 		case automatic != "timeouts" && f.Name == "timeouts":
 			return nil, fmt.Errorf("property %q: %s \"timeouts\" is reserved for the "+
 				"timeouts block; choose another name", f.OASName, extFieldName)
+		case automatic != f.Name && slices.Contains(reservedRootNames, f.Name):
+			return nil, fmt.Errorf("property %q: %s %q is a Terraform meta-argument and "+
+				"cannot name a resource attribute; choose another name",
+				f.OASName, extFieldName, f.Name)
 		}
 	}
 	if err := checkAttributeNames(fields, ""); err != nil {
@@ -68,8 +73,16 @@ func buildFieldSpecs(
 	return fields, nil
 }
 
+// reservedRootNames are the Terraform meta-arguments that the plugin framework rejects as root
+// attribute names of a resource. Only names set by x-tf-field-name are checked against them;
+// automatic names keep the behaviour they had before discovery controls.
+var reservedRootNames = []string{
+	"connection", "count", "depends_on", "for_each", "lifecycle", "provider", "provisioner",
+}
+
 // checkAttributeNames returns an error when two properties of one object map to the same
-// Terraform attribute name. parent is the dotted OAS path of the object, empty at the top level.
+// Terraform attribute name. parent is the full OAS path of the object, for example
+// "spec.items[]", and empty at the top level.
 func checkAttributeNames(fields []*FieldSpec, parent string) error {
 	seen := make(map[string]string, len(fields))
 	for _, f := range fields {
@@ -86,11 +99,24 @@ func checkAttributeNames(fields []*FieldSpec, parent string) error {
 	return nil
 }
 
-// buildFieldSpec converts a single OAS3 property schema into a FieldSpec.
+// buildFieldSpec converts a single top-level OAS3 property schema into a FieldSpec.
 func buildFieldSpec(
 	schema *base.Schema,
 	resourceName string,
 	name string,
+	required bool,
+	writable bool,
+) (*FieldSpec, error) {
+	return buildFieldSpecAt(schema, resourceName, name, name, required, writable)
+}
+
+// buildFieldSpecAt converts an OAS3 property schema into a FieldSpec. oasPath is the full OAS
+// path of the property used in error messages, for example "spec.items[].name".
+func buildFieldSpecAt(
+	schema *base.Schema,
+	resourceName string,
+	name string,
+	oasPath string,
 	required bool,
 	writable bool,
 ) (*FieldSpec, error) {
@@ -104,7 +130,7 @@ func buildFieldSpec(
 
 	attrName, err := fieldName(schema.Extensions, name)
 	if err != nil {
-		return nil, fmt.Errorf("property %q: %w", name, err)
+		return nil, fmt.Errorf("property %q: %w", oasPath, err)
 	}
 	f.Name = attrName
 
@@ -169,18 +195,19 @@ func buildFieldSpec(
 			nestedRequired[r] = true
 		}
 		for propName, propProxy := range schema.Properties.FromOldest() {
-			nf, err := buildFieldSpec(
+			nf, err := buildFieldSpecAt(
 				propProxy.Schema(),
 				resourceName,
 				propName,
+				oasPath+"."+propName,
 				nestedRequired[propName],
 				true)
 			if err != nil {
-				return nil, fmt.Errorf("property %q: %w", name, err)
+				return nil, err
 			}
 			f.Nested = append(f.Nested, nf)
 		}
-		if err := checkAttributeNames(f.Nested, name); err != nil {
+		if err := checkAttributeNames(f.Nested, oasPath); err != nil {
 			return nil, err
 		}
 	}
@@ -190,11 +217,11 @@ func buildFieldSpec(
 		itemSchema := schema.Items.A.Schema()
 		if itemSchema != nil && extensionNode(itemSchema.Extensions, extFieldName) != nil {
 			return nil, fmt.Errorf("property %q: %s on an array items schema has no attribute "+
-				"to rename; set it on the property schema instead", name, extFieldName)
+				"to rename; set it on the array property itself", oasPath, extFieldName)
 		}
-		item, err := buildFieldSpec(itemSchema, resourceName, "item", false, true)
+		item, err := buildFieldSpecAt(itemSchema, resourceName, "item", oasPath+"[]", false, true)
 		if err != nil {
-			return nil, fmt.Errorf("property %q: %w", name, err)
+			return nil, err
 		}
 		f.ItemSpec = item
 	}

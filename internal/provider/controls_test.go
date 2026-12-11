@@ -6,7 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/republique-et-canton-de-geneve/terraform-provider-openapi/internal/spec"
 )
 
@@ -209,5 +211,159 @@ func TestRenamedFields_StateRoundTrip(t *testing.T) {
 	nested, ok := body["settings"].(map[string]any)
 	if !ok || nested["cacheTTL"] != int64(60) {
 		t.Errorf("body settings = %v, want cacheTTL 60", body["settings"])
+	}
+}
+
+// reservedNamesSpec has automatic attribute names that are Terraform meta-arguments or the
+// timeouts block name; topLevel selects whether they sit at the root or in a nested object.
+func reservedNamesSpec(topLevel bool) string {
+	props := `
+                  id: {type: integer}
+                  limits:
+                    type: object
+                    properties:
+                      timeouts: {type: integer}
+                      count: {type: integer}`
+	if topLevel {
+		props += `
+                  count: {type: integer}`
+	}
+	return `
+openapi: "3.0.3"
+info:
+  title: T
+  version: "1"
+paths:
+  /api/widgets/{id}/:
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:` + props + "\n"
+}
+
+// providerSchemaErrors returns the error summaries and details of GetProviderSchema, the path
+// Terraform uses to load the schema.
+func providerSchemaErrors(t *testing.T, specBody string) string {
+	t.Helper()
+	factory, err := NewWithEnv("test", envMap(map[string]string{"OPENAPI_SPEC": writeSpec(t, specBody)}))
+	if err != nil {
+		t.Fatalf("NewWithEnv: %v", err)
+	}
+	server, err := providerserver.NewProtocol6WithError(factory())()
+	if err != nil {
+		t.Fatalf("server: %v", err)
+	}
+	resp, err := server.GetProviderSchema(t.Context(), &tfprotov6.GetProviderSchemaRequest{})
+	if err != nil {
+		t.Fatalf("GetProviderSchema: %v", err)
+	}
+	var b strings.Builder
+	for _, d := range resp.Diagnostics {
+		if d.Severity == tfprotov6.DiagnosticSeverityError {
+			b.WriteString(d.Summary + ": " + d.Detail + "\n")
+		}
+	}
+	return b.String()
+}
+
+// TestReservedNames_AutomaticBehaviourUnchanged records what the framework does with automatic
+// names that x-tf-field-name may not produce: nested ones are accepted, a root meta-argument is
+// rejected when Terraform loads the schema, as before discovery controls.
+func TestReservedNames_AutomaticBehaviourUnchanged(t *testing.T) {
+	if errs := providerSchemaErrors(t, reservedNamesSpec(false)); errs != "" {
+		t.Errorf("nested timeouts and count must be accepted, got %s", errs)
+	}
+	errs := providerSchemaErrors(t, reservedNamesSpec(true))
+	if !strings.Contains(errs, `"count" is a reserved root attribute/block name`) {
+		t.Errorf("framework errors = %q, want the reserved root name error", errs)
+	}
+}
+
+// TestReservedNames_TopLevelTimeoutsProperty records what happens with a legacy top-level property
+// named timeouts: the attribute and the timeouts block share one name and the framework does not
+// report it when the schema is loaded. Automatic names keep this pre-existing behaviour; only
+// x-tf-field-name is refused the name timeouts. If the framework starts rejecting it, this test
+// fails and the behaviour must be reviewed.
+func TestReservedNames_TopLevelTimeoutsProperty(t *testing.T) {
+	body := strings.Replace(reservedNamesSpec(false), "                  limits:",
+		"                  timeouts: {type: string}\n                  limits:", 1)
+	if errs := providerSchemaErrors(t, body); errs != "" {
+		t.Errorf("framework now reports a top-level timeouts property: %s", errs)
+	}
+}
+
+// TestRenamedFields_ArrayOfObjectsRoundTrip maps a renamed attribute inside an array of objects to
+// its OAS key and back.
+func TestRenamedFields_ArrayOfObjectsRoundTrip(t *testing.T) {
+	model, err := spec.LoadModel(writeSpec(t, `
+openapi: "3.0.3"
+info:
+  title: T
+  version: "1"
+paths:
+  /api/widgets/{id}/:
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: {type: integer}
+                  rules:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        matchPath: {type: string, x-tf-field-name: pattern}
+                        weight: {type: integer}
+`))
+	if err != nil {
+		t.Fatalf("LoadModel: %v", err)
+	}
+	specs, err := spec.DiscoverResources(model)
+	if err != nil || len(specs) != 1 {
+		t.Fatalf("DiscoverResources = %d specs, %v", len(specs), err)
+	}
+	_, attrTypes, _ := buildResourceSchema(specs[0].Fields, specs[0].Timeouts)
+	raw := map[string]any{
+		"id": float64(1),
+		"rules": []any{
+			map[string]any{"matchPath": "/a", "weight": float64(1)},
+			map[string]any{"matchPath": "/b", "weight": float64(2)},
+		},
+	}
+	obj, diags := jsonToObject(raw, specs[0].Fields, attrTypes)
+	if diags.HasError() {
+		t.Fatalf("jsonToObject: %v", diags)
+	}
+	rules, ok := obj.Attributes()["rules"].(types.List)
+	if !ok || len(rules.Elements()) != 2 {
+		t.Fatalf("rules = %v", obj.Attributes()["rules"])
+	}
+	first, ok := rules.Elements()[0].(types.Object)
+	if !ok {
+		t.Fatalf("rule = %T", rules.Elements()[0])
+	}
+	if v, ok := first.Attributes()["pattern"].(types.String); !ok || v.ValueString() != "/a" {
+		t.Errorf("rules[0].pattern = %v", first.Attributes()["pattern"])
+	}
+
+	body := attrMapToJSON(obj.Attributes(), specs[0].Fields)
+	list, ok := body["rules"].([]any)
+	if !ok || len(list) != 2 {
+		t.Fatalf("body rules = %v", body["rules"])
+	}
+	item, ok := list[1].(map[string]any)
+	if !ok || item["matchPath"] != "/b" || item["weight"] != int64(2) {
+		t.Errorf("body rules[1] = %v, want matchPath /b and weight 2", list[1])
+	}
+	if _, ok := item["pattern"]; ok {
+		t.Error("body carries the attribute name pattern")
 	}
 }

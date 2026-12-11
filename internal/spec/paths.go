@@ -41,6 +41,44 @@ func splitResourcePath(path, prefix string) (string, bool) {
 	return strings.Join(parts, "_"), hasID
 }
 
+// pathRole is the role a path plays in discovery.
+type pathRole int
+
+const (
+	// roleNone is a path that names no resource: it is empty after the common prefix or starts
+	// with a path parameter.
+	roleNone pathRole = iota
+	// roleCollection is a path without parameters, e.g. /widgets/.
+	roleCollection
+	// roleItem is a path ending with its first and only parameter, e.g. /widgets/{id}/.
+	roleItem
+	// roleNested is a path with segments after its first parameter, e.g. /widgets/{id}/history/.
+	// It belongs to no resource yet; nested resources will be built from these paths.
+	roleNested
+)
+
+// classifyPath returns the resource group name of a path and its role. The name is empty for
+// roleNone; for roleNested it is the group of the parent resource.
+func classifyPath(path, prefix string) (string, pathRole) {
+	resource, hasID := splitResourcePath(path, prefix)
+	switch {
+	case resource == "":
+		return "", roleNone
+	case !hasID:
+		return resource, roleCollection
+	}
+	segments := strings.Split(strings.Trim(strings.TrimPrefix(path, prefix), "/"), "/")
+	for i, seg := range segments {
+		if pathParamRE.MatchString(seg) {
+			if i == len(segments)-1 {
+				return resource, roleItem
+			}
+			return resource, roleNested
+		}
+	}
+	return resource, roleCollection
+}
+
 // singularizeName singularizes the last word of an underscore-joined resource name.
 // URL path segments are assumed to follow English REST naming conventions.
 // For example "linux_vm_instances" -> "linux_vm_instance", "network_vlans" -> "network_vlan".

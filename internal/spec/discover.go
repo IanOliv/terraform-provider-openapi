@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"fmt"
 	"sort"
 
 	"github.com/pb33f/libopenapi"
@@ -25,8 +26,10 @@ type resourceGroup struct {
 //
 // The discovery-control extensions of ADR 0013 are applied here: x-tf-exclude drops a resource,
 // x-tf-name replaces its path-derived name and x-tf-field-name renames attributes. An invalid
-// value, conflicting x-tf-name values or two properties mapping to one attribute return a
-// *DiscoveryError, and no resources.
+// value, conflicting x-tf-name values, two paths competing for one collection or item role, or
+// two properties mapping to one attribute return a *DiscoveryError, and no resources. Only the
+// collection and item paths of a group form a resource; deeper paths are left for nested
+// resources.
 func DiscoverResources(model *libopenapi.DocumentModel[v3high.Document]) ([]*ResourceSpec, error) {
 	if model == nil || model.Model.Paths == nil {
 		return nil, nil
@@ -40,26 +43,36 @@ func DiscoverResources(model *libopenapi.DocumentModel[v3high.Document]) ([]*Res
 
 	groups := map[string]*resourceGroup{}
 	for path, pathItem := range model.Model.Paths.PathItems.FromOldest() {
-		resource, hasID := splitResourcePath(path, prefix)
-		if resource == "" {
-			continue
-		}
-		info := &pathInfo{path: path, hasID: hasID, item: pathItem}
-		// Validate every discovery-control value, including on paths that end up unused.
-		if _, err := pathExcluded(info); err != nil {
+		resource, role := classifyPath(path, prefix)
+		info := &pathInfo{path: path, hasID: role == roleItem, item: pathItem}
+		// Validate every discovery-control value on every path, including paths that are not
+		// the collection or item path of a resource.
+		if err := validatePathControls(info, role); err != nil {
 			return nil, err
 		}
-		if _, err := pathNames(info); err != nil {
-			return nil, err
+		if role != roleCollection && role != roleItem {
+			continue // nested paths and parameter-first paths are not resources yet
 		}
-		if _, ok := groups[resource]; !ok {
-			groups[resource] = &resourceGroup{}
+		g, ok := groups[resource]
+		if !ok {
+			g = &resourceGroup{}
+			groups[resource] = g
 		}
-		if hasID {
-			groups[resource].itemPath = info
-		} else {
-			groups[resource].listPath = info
+		slot := &g.listPath
+		if role == roleItem {
+			slot = &g.itemPath
 		}
+		if *slot != nil {
+			kind := "collection"
+			if role == roleItem {
+				kind = "item"
+			}
+			return nil, &DiscoveryError{Path: path, Msg: fmt.Sprintf(
+				"paths %q and %q are both the %s path of resource %q; remove or rename one "+
+					"of them, or exclude one resource with %s",
+				(*slot).path, path, kind, singularizeName(resource), extExclude)}
+		}
+		*slot = info
 	}
 
 	names := make([]string, 0, len(groups))
