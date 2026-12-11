@@ -1,0 +1,162 @@
+openapi: "3.0.3"
+info:
+  title: Nested resources
+  version: "1"
+paths:
+  /api/projects/:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Project"
+      responses:
+        "201":
+          description: Created
+  /api/projects/{project}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+  # One level, composite import ID, synthetic parent attribute.
+  /api/projects/{project}/variables/:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/VariableWrite"
+      responses:
+        "201":
+          description: Created
+  /api/projects/{project}/variables/{key}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Variable"
+    patch:
+      responses:
+        "200":
+          description: OK
+    delete:
+      responses:
+        "204":
+          description: Deleted
+  # One level, parent attribute backed by a property of the item schema.
+  /api/projects/{project}/environments/:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Environment"
+      responses:
+        "201":
+          description: Created
+  /api/projects/{project}/environments/{id}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Environment"
+  # Two levels, default import ID.
+  /api/projects/{project}/environments/{environment}/secrets/:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Secret"
+      responses:
+        "201":
+          description: Created
+  /api/projects/{project}/environments/{environment}/secrets/{id}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Secret"
+  # Not resources: an action without an item path, two consecutive parameters, and a nested item
+  # path without a collection path.
+  /api/projects/{project}/restart/:
+    post:
+      responses:
+        "202":
+          description: Accepted
+  /api/projects/{project}/{other}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+  /api/projects/{project}/badges/{id}/:
+    get:
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+components:
+  schemas:
+    Project:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+    VariableWrite:
+      type: object
+      properties:
+        key:
+          type: string
+        value:
+          type: string
+    Variable:
+      type: object
+      x-primary-key: "{project}:{key}"
+      required: [key]
+      properties:
+        key:
+          type: string
+        value:
+          type: string
+    Environment:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        project:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+    Secret:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string

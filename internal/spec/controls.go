@@ -235,8 +235,8 @@ func pathNames(info *pathInfo) ([]nameSource, error) {
 }
 
 // resolveResourceName returns the singular name of a resource group: the agreed x-tf-name when
-// one is set, otherwise the path-derived singular name.
-func resolveResourceName(name string, g *resourceGroup) (string, error) {
+// one is set, otherwise defaultName, the path-derived singular name.
+func resolveResourceName(defaultName string, g *resourceGroup) (string, error) {
 	var sources []nameSource
 	for _, info := range []*pathInfo{g.listPath, g.itemPath} {
 		found, err := pathNames(info)
@@ -246,7 +246,7 @@ func resolveResourceName(name string, g *resourceGroup) (string, error) {
 		sources = append(sources, found...)
 	}
 	if len(sources) == 0 {
-		return singularizeName(name), nil
+		return defaultName, nil
 	}
 	for _, s := range sources[1:] {
 		if s.value != sources[0].value {
@@ -255,7 +255,7 @@ func resolveResourceName(name string, g *resourceGroup) (string, error) {
 				parts = append(parts, fmt.Sprintf("%q on the %s", src.value, src.where))
 			}
 			return "", &DiscoveryError{
-				Resource: singularizeName(name),
+				Resource: defaultName,
 				Path:     g.itemPath.path,
 				Msg: fmt.Sprintf("conflicting %s values %s; set one value, or the same "+
 					"value everywhere", extName, strings.Join(parts, ", ")),

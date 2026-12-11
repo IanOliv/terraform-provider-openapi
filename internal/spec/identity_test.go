@@ -167,7 +167,9 @@ func TestPrimaryKey_Errors(t *testing.T) {
 		{"sequence value", "[slug]", []string{`x-primary-key must be a string naming a property`, `a sequence`}},
 		{"mapping value", "{name: slug}", []string{`x-primary-key must be a string`, `a mapping`}},
 		{"empty", `""`, []string{`x-primary-key must name a property of the item schema, got an empty string`}},
-		{"braces", `"{slug}"`, []string{`composite format strings with {placeholders} are not supported`}},
+		{"braces with two identity placeholders", `"{slug}:{name}"`, []string{
+			`placeholders {slug}, {name} are not parent path parameters; only one placeholder may name the identity property`}},
+		{"braces naming no property", `"{nope}"`, []string{`x-primary-key "nope" names no property`}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -184,5 +186,16 @@ func TestPrimaryKey_NotCheckedOnExcludedResource(t *testing.T) {
                   slug: {type: string}`), "  /things/{slug}/:\n", "  /things/{slug}/:\n    x-tf-exclude: true\n", 1)
 	if specs := mustDiscover(t, parseSpec(t, doc)); len(specs) != 0 {
 		t.Fatalf("got %d resources, want the excluded resource skipped", len(specs))
+	}
+}
+
+func TestPrimaryKey_SinglePlaceholderEqualsSingleField(t *testing.T) {
+	specs := mustDiscover(t, parseSpec(t, keyedSpec(`
+                x-primary-key: "{slug}"`, `
+                  slug: {type: string}`)))
+	s := specs[0]
+	if s.IDField != "slug" || s.ImportID != nil || s.ParentParams != nil {
+		t.Errorf("IDField = %q, ImportID = %v, ParentParams = %v; want slug and the plain form",
+			s.IDField, s.ImportID, s.ParentParams)
 	}
 }

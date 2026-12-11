@@ -1,7 +1,11 @@
 // Package spec parses OpenAPI 3 specs and extracts resource definitions.
 package spec
 
-import "strings"
+import (
+	"fmt"
+	"net/url"
+	"strings"
+)
 
 // FieldSpec describes one field of a resource for Terraform.
 type FieldSpec struct {
@@ -15,6 +19,14 @@ type FieldSpec struct {
 	// PrimaryKey is true when the identity was declared by x-primary-key. A writable property
 	// declared this way is set by the user instead of being computed.
 	PrimaryKey bool `json:",omitempty"`
+
+	// PathParam names the parent path parameter this attribute supplies; empty for ordinary
+	// attributes. Such an attribute is required and replaces the resource when it changes.
+	PathParam string `json:",omitempty"`
+	// Synthetic is true for an attribute added for a parent path parameter that is not a property
+	// of the item schema. It is never sent to the API nor read from it; its value comes from the
+	// configuration or the import ID.
+	Synthetic bool `json:",omitempty"`
 
 	// Type
 
@@ -79,6 +91,14 @@ type ResourceSpec struct {
 	ItemPath    string // item endpoint, e.g. "/apidsi/v1/vlans/{id}/"
 	IDPathParam string // path parameter name in ItemPath, e.g. "id"
 
+	// Nesting and import
+
+	// ParentParams are the parent path parameters of a nested resource, in path order; empty for
+	// a flat resource.
+	ParentParams []ParentParam `json:",omitempty"`
+	// ImportID is the import ID format; nil means the import ID is the identity value itself.
+	ImportID []ImportPart `json:",omitempty"`
+
 	// Capabilities
 
 	HasCreate    bool
@@ -93,6 +113,59 @@ type ResourceSpec struct {
 	// Timeouts
 
 	Timeouts ResourceTimeouts // x-timeout defaults per operation
+}
+
+// ParentParam binds a parent path parameter of a nested resource to a Terraform attribute.
+type ParentParam struct {
+	Param string // path parameter name, e.g. "project"
+	Attr  string // Terraform attribute holding its value
+}
+
+// ImportPart is one value of an import ID: the attribute it is written to, the path parameter it
+// supplies and the literal separating it from the next value.
+type ImportPart struct {
+	Param string // path parameter supplied by the value
+	Attr  string // Terraform attribute the value is written to
+	Sep   string // literal that follows the value; empty for the last part
+}
+
+// PathError reports a path parameter value that cannot be placed in a request path. It names the
+// parameter, never the value.
+type PathError struct {
+	Param string
+	Msg   string
+}
+
+// Error renders the error.
+func (self *PathError) Error() string {
+	return fmt.Sprintf("path parameter {%s}: %s", self.Param, self.Msg)
+}
+
+// ResolvePath substitutes values into the {parameters} of a path template. Every value is
+// URL-path-escaped; a missing or empty value, or one containing "/", is an error, so no request
+// is ever sent to a path other than the one the template describes.
+func ResolvePath(template string, values map[string]string) (string, error) {
+	var err error
+	resolved := pathParamRE.ReplaceAllStringFunc(template, func(match string) string {
+		name := match[1 : len(match)-1]
+		v, ok := values[name]
+		switch {
+		case err != nil:
+			return match
+		case !ok || v == "":
+			err = &PathError{Param: name, Msg: "the value is empty"}
+			return match
+		case strings.Contains(v, "/"):
+			err = &PathError{Param: name, Msg: `the value contains "/", which cannot be ` +
+				"part of a single path segment"}
+			return match
+		}
+		return url.PathEscape(v)
+	})
+	if err != nil {
+		return "", err
+	}
+	return resolved, nil
 }
 
 // ResolvedItemPath substitutes the ID into the item path template.

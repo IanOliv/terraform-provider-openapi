@@ -159,6 +159,19 @@ func TestFindCommonPathPrefix(t *testing.T) {
 			[]string{"/api/v1/foo/", "/v2/bar/"},
 			"",
 		},
+		{
+			"prefix stops before a path parameter",
+			[]string{
+				"/api/projects/{project}/variables/",
+				"/api/projects/{project}/variables/{key}/",
+			},
+			"/api/",
+		},
+		{
+			"no prefix when the only candidates hold a parameter",
+			[]string{"/t/{tenant}/widgets/", "/t/{tenant}/widgets/{id}/"},
+			"",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

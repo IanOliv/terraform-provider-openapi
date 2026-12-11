@@ -98,7 +98,8 @@ func pluralizeName(name string) string {
 }
 
 // findCommonPathPrefix returns the longest slash-delimited prefix shared by all paths,
-// provided stripping it leaves every path with at least one non-param segment.
+// provided stripping it leaves every path with at least one non-param segment. The prefix never
+// contains a path parameter: a stripped parameter could never be substituted in a request.
 func findCommonPathPrefix(paths []string) string {
 	if len(paths) < 2 {
 		return ""
@@ -116,7 +117,7 @@ func findCommonPathPrefix(paths []string) string {
 			return ""
 		}
 		candidate := common[:i+1]
-		if isValidPathPrefix(candidate, paths) {
+		if !strings.ContainsAny(candidate, "{}") && isValidPathPrefix(candidate, paths) {
 			return candidate
 		}
 		common = common[:i]

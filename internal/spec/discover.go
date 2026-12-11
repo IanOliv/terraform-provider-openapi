@@ -2,6 +2,7 @@ package spec
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/pb33f/libopenapi"
@@ -18,7 +19,15 @@ type pathInfo struct {
 type resourceGroup struct {
 	listPath *pathInfo
 	itemPath *pathInfo
+	// defaultName is the path-derived singular name, used when no x-tf-name is set.
+	defaultName string
+	// nested is the shape of the item path of a nested resource; nil for a flat resource.
+	nested *nestedPath
 }
+
+// nestedGroupPrefix starts the group key of a nested resource. Flat group keys never contain
+// "/", so the two kinds of keys cannot meet.
+const nestedGroupPrefix = "nested/"
 
 // DiscoverResources walks the OAS3 paths and returns a ResourceSpec for each detected resource
 // (collection + item path pair with a readable item schema). The result is sorted by SingularName,
@@ -27,9 +36,13 @@ type resourceGroup struct {
 // The discovery-control extensions of ADR 0013 are applied here: x-tf-exclude drops a resource,
 // x-tf-name replaces its path-derived name and x-tf-field-name renames attributes. An invalid
 // value, conflicting x-tf-name values, two paths competing for one collection or item role, or
-// two properties mapping to one attribute return a *DiscoveryError, and no resources. Only the
-// collection and item paths of a group form a resource; deeper paths are left for nested
-// resources.
+// two properties mapping to one attribute return a *DiscoveryError, and no resources.
+//
+// Flat resources are a collection path and an item path ending with its only parameter. Nested
+// resources (ADR 0014) are a collection path and an item path below one or more parent path
+// parameters, grouped by their full sequence of non-parameter segments; both paths are required.
+// Paths with two consecutive parameters, or segments mixing text and a parameter, after the first
+// parameter, are not resources.
 func DiscoverResources(model *libopenapi.DocumentModel[v3high.Document]) ([]*ResourceSpec, error) {
 	if model == nil || model.Model.Paths == nil {
 		return nil, nil
@@ -42,35 +55,55 @@ func DiscoverResources(model *libopenapi.DocumentModel[v3high.Document]) ([]*Res
 	prefix := findCommonPathPrefix(allPaths)
 
 	groups := map[string]*resourceGroup{}
+	// flatCollections maps the literal sequence of every flat collection path to that path, to
+	// detect a nested item path whose collection path lacks its parent parameters.
+	flatCollections := map[string]string{}
 	for path, pathItem := range model.Model.Paths.PathItems.FromOldest() {
 		resource, role := classifyPath(path, prefix)
 		info := &pathInfo{path: path, hasID: role == roleItem, item: pathItem}
 		// Validate every discovery-control value on every path, including paths that are not
-		// the collection or item path of a resource.
+		// the collection or item path of a resource. Placement of x-tf-name on nested paths is
+		// checked when they form a resource.
 		if err := validatePathControls(info, role); err != nil {
 			return nil, err
 		}
-		if role != roleCollection && role != roleItem {
-			continue // nested paths and parameter-first paths are not resources yet
+		key, defaultName := resource, ""
+		var nested *nestedPath
+		switch role {
+		case roleCollection:
+			flatCollections[literalSequence(path, prefix)] = path
+			defaultName = singularizeName(resource)
+		case roleItem:
+			defaultName = singularizeName(resource)
+		case roleNested:
+			np, ok := classifyNested(path, prefix)
+			if !ok {
+				continue // e.g. /widgets/{a}/{b}/: not a resource
+			}
+			nested, key, defaultName = np, nestedGroupPrefix+np.seq, nestedName(np.runs)
+			info.hasID = np.item
+		default:
+			continue // parameter-first paths are not resources
 		}
-		g, ok := groups[resource]
+		g, ok := groups[key]
 		if !ok {
-			g = &resourceGroup{}
-			groups[resource] = g
+			g = &resourceGroup{defaultName: defaultName}
+			groups[key] = g
 		}
 		slot := &g.listPath
-		if role == roleItem {
+		if info.hasID {
 			slot = &g.itemPath
+			g.nested = nested
 		}
 		if *slot != nil {
 			kind := "collection"
-			if role == roleItem {
+			if info.hasID {
 				kind = "item"
 			}
 			return nil, &DiscoveryError{Path: path, Msg: fmt.Sprintf(
 				"paths %q and %q are both the %s path of resource %q; remove or rename one "+
 					"of them, or exclude one resource with %s",
-				(*slot).path, path, kind, singularizeName(resource), extExclude)}
+				(*slot).path, path, kind, g.defaultName, extExclude)}
 		}
 		*slot = info
 	}
@@ -94,11 +127,20 @@ func DiscoverResources(model *libopenapi.DocumentModel[v3high.Document]) ([]*Res
 		if excluded {
 			continue
 		}
-		singular, err := resolveResourceName(name, g)
+		if g.nested != nil {
+			ok, err := checkNestedPaths(g, flatCollections)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
+		}
+		singular, err := resolveResourceName(g.defaultName, g)
 		if err != nil {
 			return nil, err
 		}
-		spec, err := buildResourceSpec(name, singular, g.listPath, g.itemPath)
+		spec, err := buildResourceSpec(name, singular, g)
 		if err != nil {
 			return nil, &DiscoveryError{Resource: singular, Path: g.itemPath.path, Msg: err.Error()}
 		}
@@ -115,6 +157,39 @@ func DiscoverResources(model *libopenapi.DocumentModel[v3high.Document]) ([]*Res
 	return specs, nil
 }
 
+// checkNestedPaths validates the paths of a nested resource group. It returns false, with no
+// error, when the group has no collection path and no other collection path shares its literal
+// segments: a nested item path alone is not a resource. A collection path that does not declare
+// exactly the parent parameters of the item path, in the same places, is an error.
+func checkNestedPaths(g *resourceGroup, flatCollections map[string]string) (bool, error) {
+	item := g.itemPath.path
+	if g.listPath == nil {
+		if flat, ok := flatCollections[g.nested.seq]; ok {
+			return false, &DiscoveryError{Resource: g.defaultName, Path: item, Msg: fmt.Sprintf(
+				"collection path %q lacks the parent path parameters %s of item path %q; "+
+					"declare the collection below the same parents, as %q, or exclude the "+
+					"resource with %s", flat, braceList(g.nested.params[:len(g.nested.params)-1]),
+				item, collectionOf(item), extExclude)}
+		}
+		return false, nil
+	}
+	if normalizePath(g.listPath.path) != collectionOf(item) {
+		return false, &DiscoveryError{Resource: g.defaultName, Path: item, Msg: fmt.Sprintf(
+			"collection path %q and item path %q do not declare the same parent path "+
+				"parameters in the same places; the collection path must be %q",
+			g.listPath.path, item, collectionOf(item))}
+	}
+	params := g.nested.params
+	for i, p := range params {
+		if slices.Contains(params[:i], p) {
+			return false, &DiscoveryError{Resource: g.defaultName, Path: item, Msg: fmt.Sprintf(
+				"path parameter {%s} appears twice in item path %q; every path parameter "+
+					"needs a distinct name", p, item)}
+		}
+	}
+	return true, nil
+}
+
 // groupExcluded reports whether x-tf-exclude: true is set on the collection or item path item of
 // a resource group, or on any of their operations.
 func groupExcluded(g *resourceGroup) (bool, error) {
@@ -127,10 +202,14 @@ func groupExcluded(g *resourceGroup) (bool, error) {
 	return false, nil
 }
 
-// buildResourceSpec assembles a ResourceSpec from the list and item path entries. name is the
-// path-derived group name and singular the resolved singular resource name.
-func buildResourceSpec(name, singular string, listInfo, itemInfo *pathInfo) (*ResourceSpec, error) {
+// buildResourceSpec assembles a ResourceSpec from the list and item path entries of a group. name
+// is the group key and singular the resolved singular resource name.
+func buildResourceSpec(name, singular string, g *resourceGroup) (*ResourceSpec, error) {
+	listInfo, itemInfo := g.listPath, g.itemPath
 	rs := &ResourceSpec{SingularName: singular, PluralName: pluralizeName(singular)}
+	if g.nested != nil {
+		name = singular // the group key of a nested resource is not a name
+	}
 
 	// Paths
 	if listInfo != nil {
@@ -179,24 +258,54 @@ func buildResourceSpec(name, singular string, listInfo, itemInfo *pathInfo) (*Re
 	if listInfo != nil && listInfo.item.Post != nil {
 		writeFields = extractRequestBodyFields(listInfo.item.Post)
 	}
-	key, _, err := primaryKey(itemSchema)
+	params := paramNames(rs.ItemPath)
+	var parents []string
+	if g.nested != nil {
+		parents = params[:len(params)-1]
+	}
+	decl, err := primaryKey(itemSchema, parents)
 	if err != nil {
 		return nil, err
+	}
+	key := ""
+	if decl != nil {
+		key = decl.property
 	}
 	fields, err := buildKeyedFieldSpecs(itemSchema, name, writeFields, key)
 	if err != nil {
 		return nil, err
 	}
-	rs.Fields = fields
 
 	// The identity attribute; "id" when no property is the identity, as before x-primary-key, so
-	// such a resource keeps failing at read time with a missing-ID error.
+	// a flat resource without one keeps failing at read time with a missing-ID error.
 	rs.IDField = "id"
+	var identity *FieldSpec
 	for _, f := range fields {
 		if f.IsID {
+			identity = f
 			rs.IDField = f.Name
 			break
 		}
+	}
+
+	if g.nested != nil {
+		if identity == nil {
+			return nil, fmt.Errorf("no property identifies the resource for the leaf path "+
+				"parameter {%s}: the item schema has no %s and no \"id\" property; declare "+
+				"%s naming the property that holds {%s}, or exclude the resource with %s",
+				rs.IDPathParam, extPrimaryKey, extPrimaryKey, rs.IDPathParam, extExclude)
+		}
+		if err := checkIdentityType(identity, "property"); err != nil {
+			return nil, err
+		}
+		fields, rs.ParentParams, err = bindParents(fields, parents)
+		if err != nil {
+			return nil, err
+		}
+	}
+	rs.Fields = fields
+	if identity != nil {
+		rs.ImportID = importFormat(decl, rs.ParentParams, rs.IDPathParam, identity.Name)
 	}
 
 	return rs, nil
