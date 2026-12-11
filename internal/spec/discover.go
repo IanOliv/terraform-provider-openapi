@@ -165,6 +165,7 @@ func DiscoverResources(model *libopenapi.DocumentModel[v3high.Document]) ([]*Res
 			return nil, &DiscoveryError{Resource: singular, Path: g.itemPath.path, Msg: err.Error()}
 		}
 		if spec != nil && len(spec.Fields) > 0 {
+			spec.Auth = buildResourceAuth(model.Model.Security, spec, g)
 			specs = append(specs, spec)
 		}
 	}

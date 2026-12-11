@@ -113,6 +113,12 @@ type ResourceSpec struct {
 	// Timeouts
 
 	Timeouts ResourceTimeouts // x-timeout defaults per operation
+
+	// Authentication and headers
+
+	// Auth holds the effective security requirement and header parameters of every operation;
+	// nil when no operation declares either.
+	Auth *ResourceAuth `json:",omitempty"`
 }
 
 // ParentParam binds a parent path parameter of a nested resource to a Terraform attribute.

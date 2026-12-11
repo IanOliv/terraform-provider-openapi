@@ -1,0 +1,145 @@
+openapi: "3.0.3"
+info:
+  title: Security fixture
+  version: "1"
+security:
+  - bearerAuth: []
+  - apiKeyHeader: []
+    apiKeyQuery: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+    basicAuth:
+      type: http
+      scheme: Basic
+    digestAuth:
+      type: http
+      scheme: digest
+    apiKeyHeader:
+      type: apiKey
+      in: header
+      name: X-API-Key
+    apiKeyQuery:
+      type: apiKey
+      in: query
+      name: api_key
+    apiKeyCookie:
+      type: apiKey
+      in: cookie
+      name: session
+    apiKeyNoName:
+      type: apiKey
+      in: header
+    apiKeyBadIn:
+      type: apiKey
+      in: body
+      name: key
+    oauth:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://auth.example.test/token
+          scopes: {}
+    oidc:
+      type: openIdConnect
+      openIdConnectUrl: https://auth.example.test/.well-known/openid-configuration
+    mtls:
+      type: mutualTLS
+  parameters:
+    tenant:
+      name: X-Tenant
+      in: header
+      required: true
+      schema:
+        type: string
+paths:
+  /widgets/:
+    parameters:
+      - name: X-Trace
+        in: header
+        schema:
+          type: string
+      - name: Accept
+        in: header
+        schema:
+          type: string
+    get:
+      security: []
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+    post:
+      security:
+        - basicAuth: []
+        - {}
+      parameters:
+        - name: x-trace
+          in: header
+          required: true
+          schema:
+            type: string
+        - $ref: "#/components/parameters/tenant"
+        - name: Content-Type
+          in: header
+          schema:
+            type: string
+        - name: Authorization
+          in: header
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+      responses:
+        "201":
+          description: Created
+  /widgets/{id}/:
+    get:
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                    readOnly: true
+                  name:
+                    type: string
+    put:
+      security:
+        - oauth: [write]
+          apiKeyCookie: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+      responses:
+        "200":
+          description: OK
+    delete:
+      security: []
+      responses:
+        "204":
+          description: Deleted
