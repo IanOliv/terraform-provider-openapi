@@ -112,4 +112,23 @@ Reusable without change: `internal/spec/field_spec.go`, `sensitive.go`, `paths.g
 
 ## 6. Baseline verification
 
-Pending: build, test, lint and acceptance baseline results are added in a follow-up commit.
+Run on the untouched baseline commit `4157b72` with Go 1.25.8, golangci-lint v2.5.0,
+Terraform v1.14.0 and Python 3.13. No pre-existing failures.
+
+| Command | Result | Notes |
+| --- | --- | --- |
+| `go build ./...` | pass | |
+| `go vet ./...` | pass | |
+| `gofmt -s -l .` | pass | no unformatted files |
+| `go test ./... -count=1` | pass | 294 passing test and subtest results, 5 acceptance tests skipped without `TF_ACC` |
+| `go test ./... -count=1 -cover` | tooling error on the root package only | `internal/provider` 40.7%, `internal/spec` 94.4%; the root package has no tests and fails with `go: no such tool "covdata"` |
+| `golangci-lint run --timeout 10m ./...` | pass | 0 issues |
+| `go generate ./...` + `git diff --exit-code` | pass | the repository has no `//go:generate` directives |
+| `make testacc` | pass | `TestAccWidget_basic`, `_update`, `_disappears`, `_importState`, `_nullSize` |
+
+To rerun the acceptance tests, put a `terraform` binary on `PATH` and run `make testacc`; the
+target sets `OPENAPI_SPEC`, `OPENAPI_URL` and `TF_ACC` and manages the Django mock server itself.
+`CHECKPOINT_DISABLE=1` avoids Terraform's version check in restricted networks.
+
+Coverage gap to keep in mind for CP-05: `internal/provider` is at 40.7% in unit tests because
+`New`, `Configure` and the CRUD methods are only exercised by acceptance tests.
