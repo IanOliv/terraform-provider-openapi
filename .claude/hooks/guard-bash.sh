@@ -27,8 +27,8 @@ while IFS= read -r seg; do
   esac
   echo "$seg" | grep -Eq '(^|[[:space:]])gh[[:space:]]+release[[:space:]]+create([[:space:]]|$)' \
     && block "publishing a GitHub release needs explicit owner approval."
-  if echo "$seg" | grep -Eq '(^|[[:space:]/])goreleaser([[:space:]]+release)?([[:space:]]|$)' \
-     && ! echo "$seg" | grep -Eq '(^|[[:space:]/])goreleaser[[:space:]]+(build|check|healthcheck|--version|-v|--help|completion)([[:space:]]|$)'; then
+  if echo "$seg" | grep -Eq '^[[:space:]]*([^[:space:]]*/)?goreleaser([[:space:]]+release)?([[:space:]]|$)' \
+     && ! echo "$seg" | grep -Eq '^[[:space:]]*([^[:space:]]*/)?goreleaser[[:space:]]+(build|check|healthcheck|--version|-v|--help|completion)([[:space:]]|$)'; then
     echo "$seg" | grep -Eq '[[:space:]]--snapshot([[:space:]]|$)' \
       || block "goreleaser release is only allowed with --snapshot."
   fi
