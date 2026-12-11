@@ -54,8 +54,8 @@ Checkpoints:
 - [x] CP-02 Architecture approach selected (approach C)
 - [x] CP-03 Reverse-engineer the existing Go implementation
 - [x] CP-04 ADR and detailed technical design
-- [ ] CP-05 Multi-spec implementation
-- [ ] CP-06 Acceptance tests and compatibility validation
+- [x] CP-05 Multi-spec implementation
+- [x] CP-06 Acceptance tests and compatibility validation
 - [ ] CP-07 First fork release
 
 Invariants for every change:

@@ -173,7 +173,18 @@ headers it receives so tests can assert zero requests on a mismatch and no forei
   configurations this is N×(M+1) loads and no cache. Local spec files are recommended when
   startup time matters.
 * Adding a service is additive. Renaming a service, or changing its prefix, renames its resource
-  types and requires `terraform state mv` or `moved` blocks.
+  types. Terraform cannot move state between resource types of this provider: `moved` blocks fail
+  because the provider implements no move-state support, and `terraform state mv` rejects
+  differing types. The supported paths are the empty prefix, which keeps the type names, or a
+  `removed` block followed by `import` in a second apply; `docs/guides/multi-spec.md` describes
+  both and acceptance tests cover them.
+* A provider process accepts one configuration. A second, different configuration in the same
+  process, as happens in a debug or reattach session, is refused with an error instead of
+  silently replacing the first binding.
+* Downloads are capped at 1 MiB for the manifest and 32 MiB per spec. URLs in messages and logs
+  omit user-info, query string and fragment.
+* API error text additionally has every literal occurrence of the configured token removed, and
+  sensitive keys are matched case-insensitively.
 * Legacy users are unaffected unless their spec produced duplicate type names, which now fail
   with an explicit message instead of a framework error.
 * In manifest mode the global `OPENAPI_URL` and `OPENAPI_TOKEN` variables are ignored, which is a
