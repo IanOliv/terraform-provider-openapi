@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -272,8 +273,14 @@ func extractList(v any) []map[string]any {
 		}
 		return out
 	case map[string]any:
-		for _, val := range t {
-			if arr, ok := val.([]any); ok {
+		// Keys are visited in sorted order so the chosen array does not depend on map iteration.
+		keys := make([]string, 0, len(t))
+		for k := range t {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if arr, ok := t[k].([]any); ok {
 				out := make([]map[string]any, 0, len(arr))
 				for _, item := range arr {
 					if m, ok := item.(map[string]any); ok {

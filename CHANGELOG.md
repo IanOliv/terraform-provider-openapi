@@ -86,6 +86,8 @@ Dikhan parity (issue #6):
 
 ### Fix and enhancements
 
+* Pick the list from a wrapped list response deterministically: when the response object holds
+  several arrays, the one under the first key in sorted order is used instead of a random one
 Discovery and naming:
 
 * Register resources and data sources in a deterministic order (by service, then singular name);
