@@ -21,7 +21,9 @@ import (
 // by x-tf-field-name and identified by x-primary-key, an excluded resource, an API key header
 // credential and a declared header. Service ci (acc_parity_ci.yaml): a nested resource below a
 // parent with a composite x-primary-key format, HTTP basic, and an x-immutable property with
-// x-tf-on-change: error. A ci project references the server-assigned id of a store bucket.
+// x-tf-on-change: error. A ci project references the server-assigned id of a store bucket. One
+// variable is selected from the list data source with an HCL filter, the supported alternative to
+// a single-instance data source (ADR 0017).
 
 const (
 	parityStoreKey = "store-key-value"
@@ -70,9 +72,27 @@ func TestParityFixture_TypeNames(t *testing.T) {
 	}
 }
 
-// parityConfig renders both services in one configuration. It declares required_providers itself
-// because plugin-testing does not add it to import steps run with external providers.
+// parityConfig renders both services in one configuration, plus a list data source filtered in
+// HCL into a root output.
 func parityConfig(label, value, scope string) string {
+	return parityResources(label, value, scope) + `
+# One instance from the list data source, filtered in HCL (no <resource>_instance data source).
+data "openapi_ci_project_variables" "all" {
+  provider   = openapi.ci
+  project    = openapi_ci_project.p.id
+  depends_on = [openapi_ci_project_variable.v]
+}
+
+output "app_mode" {
+  value = one([for v in data.openapi_ci_project_variables.all.items : v.value if v.key == "APP_MODE"])
+}
+`
+}
+
+// parityResources renders the providers, resources and catalog data source without the root
+// output, which plugin-testing import steps cannot read back. It declares required_providers itself
+// because plugin-testing does not add it to import steps run with external providers.
+func parityResources(label, value, scope string) string {
 	return fmt.Sprintf(`
 terraform {
   required_providers {
@@ -179,6 +199,7 @@ func TestAccParity_twoServicesCombined(t *testing.T) {
 
 	created := parityConfig("Assets", "dev", "build")
 	updated := parityConfig("Assets 2", "prod", "build")
+	importConfig := parityResources("Assets 2", "prod", "build")
 	writesBefore := 0
 	snapshot := func() { writesBefore = writeCount(store) + writeCount(ci) }
 	assertNoWrites := func() {
@@ -211,6 +232,7 @@ func TestAccParity_twoServicesCombined(t *testing.T) {
 					resource.TestCheckResourceAttr(parityVariable, "scope", "build"),
 					checkStoredBucket(store, "Assets"),
 					checkStoredVariable(ci, "dev", "build"),
+					resource.TestCheckOutput("app_mode", "dev"),
 					checkRequested(store, http.MethodPost, "/api/v1/buckets/"),
 					checkRequested(ci, http.MethodPost, "/api/v1/projects/1/variables/"),
 					checkNoParentInBodies(ci, "project"),
@@ -243,6 +265,7 @@ func TestAccParity_twoServicesCombined(t *testing.T) {
 					resource.TestCheckResourceAttrPair(parityProject, "bucket_id", parityBucket, "id"),
 					checkStoredBucket(store, "Assets 2"),
 					checkStoredVariable(ci, "prod", "build"),
+					resource.TestCheckOutput("app_mode", "prod"),
 					checkRequested(store, http.MethodGet, "/api/v1/buckets/assets/"),
 					checkRequested(store, http.MethodPatch, "/api/v1/buckets/assets/"),
 					checkRequested(ci, http.MethodPatch, "/api/v1/projects/1/variables/APP_MODE/"),
@@ -251,7 +274,7 @@ func TestAccParity_twoServicesCombined(t *testing.T) {
 			},
 			{
 				// Composite import ID of the nested resource: "{project}:{key}".
-				Config:                               updated,
+				Config:                               importConfig,
 				ResourceName:                         parityVariable,
 				ImportState:                          true,
 				ImportStateId:                        "1:APP_MODE",
@@ -260,7 +283,7 @@ func TestAccParity_twoServicesCombined(t *testing.T) {
 			},
 			{
 				// Import of the store bucket by its x-primary-key value.
-				Config:                               updated,
+				Config:                               importConfig,
 				ResourceName:                         parityBucket,
 				ImportState:                          true,
 				ImportStateId:                        "assets",
